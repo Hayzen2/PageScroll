@@ -1,11 +1,11 @@
 import type { CaptureRecord, Rect, PageSource, Tile } from '../types/capture.js';
-import type { ExportWorker, Layout, PagePlan } from '../types/export.js';
+import type { ExportWorker, Layout, PagePlan, RegionLayout } from '../types/export.js';
 import { documentPageState } from '../shared/document-pages.js';
 import { captureWarning } from '../shared/capture-warning.js';
 import { createSizeController } from './size-controller.js';
 import { setStatusText } from './progress-view.js';
 import { getCapture, deleteCapture } from '../shared/storage.js';
-import { pdfPlan, documentPlan } from '../shared/pagination.js';
+import { pdfPlan, documentPlan, isRegionLayout } from '../shared/pagination.js';
 import { clamp, displayTitle } from '../shared/format.js';
 import { createExportWorker, requestFile } from './worker-client.js';
 import { buildPreview } from './preview.js';
@@ -17,6 +17,8 @@ const controls = ['cropMode', 'reset', 'png', 'pdf', 'x', 'y', 'w', 'h', 'delete
 type Point = { x: number; y: number };
 interface Drag { start: Point; cx: number; cy: number; previous: Rect }
 let docRects: Rect[] = [], pageSource: PageSource = "", marking = false;
+let activeRegionLayout: RegionLayout = 'document';
+const regionCache: Record<RegionLayout, { rects: Rect[]; source: PageSource }> = { document: { rects: [], source: '' }, content: { rects: [], source: '' } };
 let edgeWorker: ExportWorker | null = null, edgeTimer: ReturnType<typeof setTimeout> | undefined;
 let record: CaptureRecord | null | undefined, tiles: Tile[] = [], W = 0, H = 0;
 let area: Rect, mode = false, drag: Drag | null = null, busy = false, autoFrame = 0;
@@ -35,7 +37,7 @@ function enable() {
   updateSelected();
 }
 function getPlan(a: Rect, layout: Layout): PagePlan[] {
-  return layout === 'document' ? documentPlan(docRects, a) : pdfPlan(a.w, a.h, layout).map(p => ({ ...p, x: a.x, y: a.y + p.start, w: a.w }));
+  return isRegionLayout(layout) ? documentPlan(layout === activeRegionLayout ? docRects : regionCache[layout].rects, a) : pdfPlan(a.w, a.h, layout).map(p => ({ ...p, x: a.x, y: a.y + p.start, w: a.w }));
 }
 function cropSet(x: number, y: number, w: number, h: number) {
   x = clamp(Math.round(x), 0, W - 1);
@@ -227,7 +229,7 @@ for (const k of ['x', 'y', 'w', 'h'] as const)
     cropSet(v.x, v.y, v.w, v.h);
   });
 function updatePageTools() {
-  const doc = $('layout').value === 'document';
+  const doc = isRegionLayout($('layout').value);
   $('pageTools').hidden = !doc;
   $('pageOutlines').hidden = !doc;
   $('pageOutlines').replaceChildren();
@@ -243,13 +245,14 @@ function updatePageTools() {
   $('clearPages').disabled = !docRects.length || busy;
 }
 function getDocumentState() {
-  return documentPageState({ detecting: !!edgeWorker, count: docRects.length, overlap: area ? getPlan(area, 'document').length : docRects.length, source: pageSource });
+  return documentPageState({ detecting: !!edgeWorker, count: docRects.length, overlap: area ? getPlan(area, activeRegionLayout).length : docRects.length, source: pageSource, content: activeRegionLayout === 'content' });
 }
 function updatePageStatus() {
-  const doc = $('layout').value === 'document';
+  const doc = isRegionLayout($('layout').value);
   const state = getDocumentState();
   setStatusText($('pageInfo'), doc ? (marking ? `${docRects.length} ${docRects.length === 1 ? 'page' : 'pages'} · Drag to add` : state.message) : '');
   $('markPage').textContent = marking ? 'Done' : 'Add page';
+  $('findPages').title = activeRegionLayout === 'content' ? 'Find separate images or content blocks' : 'Find original paper boundaries';
 }
 function stopEdges() {
   clearTimeout(edgeTimer);
@@ -259,6 +262,7 @@ function stopEdges() {
   }
   $('findPages').disabled = busy || !record;
   $('findPages').textContent = 'Auto-detect';
+  $('findPages').title = activeRegionLayout === 'content' ? 'Find separate images or content blocks' : 'Find original paper boundaries';
   updatePageStatus();
 }
 function setMarking(on: boolean) {
@@ -303,7 +307,7 @@ function findPages() {
       pageSource = 'Suggested';
     }
     pagesChanged();
-    status(rects.length ? 'Review the page outlines.' : docRects.length ? 'Existing page outlines kept.' : 'No page edges found.');
+    status(rects.length ? 'Review the page outlines.' : docRects.length ? 'Existing page outlines kept.' : activeRegionLayout === 'content' ? 'No distinct content found. Crop or add manually.' : 'No page edges found.');
   };
   edgeTimer = setTimeout(() => finish(), 60000);
   worker.onmessage = ({ data: m }) => {
@@ -314,7 +318,7 @@ function findPages() {
     else if (m.type === 'error') finish();
   };
   worker.onerror = () => finish();
-  try { worker.postMessage({ type: 'edges', tiles, W, H }); }
+  try { worker.postMessage(activeRegionLayout === 'content' ? { type: 'content', tiles, W, area: { ...area } } : { type: 'edges', tiles, W, H }); }
   catch { finish(); }
 }
 $('useA4').onclick = () => {
@@ -341,9 +345,14 @@ $('findPages').onclick = findPages;
 $('layout').onchange = () => {
   stopEdges();
   setMarking(false);
+  const next = $('layout').value;
+  if (isRegionLayout(next) && next !== activeRegionLayout) {
+    regionCache[activeRegionLayout] = { rects: docRects, source: pageSource };
+    activeRegionLayout = next;
+    ({ rects: docRects, source: pageSource } = regionCache[next]);
+  }
   pagesChanged();
-  if ($('layout').value === 'document' && !docRects.length)
-    findPages();
+  if (isRegionLayout(next) && !docRects.length) findPages();
 };
 const sizeController = createSizeController({
   getCapture: () => record,
@@ -406,7 +415,7 @@ async function exportFile(type: 'png' | 'pdf') {
   finally {
     busy = false;
     enable();
-    if (resumeEdges && $('layout').value === 'document') findPages();
+    if (resumeEdges && isRegionLayout($('layout').value)) findPages();
     else if (recalculate) scheduleSizes(true);
   }
 }

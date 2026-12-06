@@ -33,9 +33,11 @@ export function recoverDocumentPages(record: PageMetadata): { pages: Rect[]; par
 }
 
 /** Shared editor state: distinguish missing geometry from running detection. */
-export function documentPageState({ detecting, count, overlap, source }: { detecting: boolean; count: number; overlap: number; source: PageSource }) {
+export function documentPageState({ detecting, count, overlap, source, content = false }: { content?: boolean; detecting: boolean; count: number; overlap: number; source: PageSource }) {
+  if (content && detecting) return { kind: 'detecting', message: 'Finding content…', sizeMessage: 'Finding content…', blocked: true };
+  if (content && !count) return { kind: 'missing', message: 'No blocks found. Crop or add manually.', sizeMessage: 'Add a block to calculate sizes.', blocked: true };
   if (detecting) return { kind: 'detecting', message: 'Finding pages…', sizeMessage: 'Finding pages…', blocked: true };
   if (!count) return { kind: 'missing', message: 'No pages found. Add pages manually.', sizeMessage: 'Add a page to calculate sizes.', blocked: true };
   if (!overlap) return { kind: 'outside-crop', message: 'No pages inside this crop.', sizeMessage: 'Reset crop or add a page.', blocked: true };
-  return { kind: 'ready', message: `${count} ${count === 1 ? 'page' : 'pages'} · ${source === 'Partial' ? 'visible portions only' : source === 'Suggested' ? 'review outlines' : 'ready to export'}`, sizeMessage: '', blocked: false };
+  return { kind: 'ready', message: `${count} ${content ? (count === 1 ? 'block' : 'blocks') : (count === 1 ? 'page' : 'pages')} · ${source === 'Partial' ? 'visible portions only' : source === 'Suggested' ? 'review outlines' : content ? 'ready to export' : 'paper boundaries'}`, sizeMessage: '', blocked: false };
 }

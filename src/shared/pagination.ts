@@ -1,7 +1,8 @@
 import type { Rect } from '../types/capture.js';
-import type { BandPlan, Layout, PagePlan } from '../types/export.js';
+import type { BandPlan, Layout, PagePlan, RegionLayout } from '../types/export.js';
+export function isRegionLayout(layout: string): layout is RegionLayout { return layout === 'document' || layout === 'content'; }
 // PDF page geometry, in points; input rectangles are native screenshot pixels.
-export function pdfPlan(w: number, h: number, layout: Exclude<Layout, 'document'>): BandPlan[] {
+export function pdfPlan(w: number, h: number, layout: Exclude<Layout, RegionLayout>): BandPlan[] {
   if (layout === 'long') {
     const scale = Math.min(.75, 14400 / Math.max(w, h));
     return [{ start: 0, height: h, pageW: w * scale, pageH: h * scale, drawW: w * scale, drawH: h * scale, left: 0, top: 0 }];

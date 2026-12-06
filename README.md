@@ -9,7 +9,7 @@ Capture full webpages, crop what you need, and export to PDF or PNG. PageScroll 
 - Full-page scrolling capture, including internal scroll areas and Google Docs.
 - Stop a capture at any time and save the captured portion.
 - Crop, zoom, and detect or manually select document pages.
-- Export as PNG or PDF (original pages, A4, Letter, or one long page).
+- Export as PNG or PDF (original paper pages, content blocks, A4, Letter, or one long page).
 - Choose image quality and see the calculated PDF size before downloading.
 - Search, sort, reopen, and delete captures in your local library.
 - Responsive interface with Vietnamese text support.
@@ -63,6 +63,10 @@ Edit `src/`, rebuild, then reload the extension in Chrome. Do not edit `dist/` d
 Captures, page titles, and URLs are stored in your browser using IndexedDB. Nothing is uploaded by PageScroll. Captures remain until deleted or browser storage is cleared; crop edits and manually selected pages are session-only.
 
 When updating, replace the files in the same extension directory and reload it. Do not uninstall it or change its ID if you want to keep your library. Downloaded PDFs and PNGs are separate files.
+
+## Content blocks
+
+Choose **Content blocks · 1 per page** for vertically stacked images or question panels. Auto-detect scans the current crop for whitespace between blocks, not paper edges. Review the outlines before exporting; use Add page, Remove last or Clear all to adjust them. Detection is visual, so adjacent images without a gap or images containing large white bands may need manual selection.
 
 ## Known limitations
 

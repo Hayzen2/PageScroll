@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { createSizeController } from '../src/editor/size-controller.js';
 import { documentPageState } from '../src/shared/document-pages.js';
 
-test('detection shows loading, missing pages allow recovery, and resolved plans calculate sizes', async () => {
+for (const regionLayout of ['document', 'content'] as const) test(`${regionLayout}: detection shows loading, missing pages allow recovery, and resolved plans calculate sizes`, async () => {
   const nodes = new Map<string, TestElement>(), workers: MockWorker[] = [];
   function element(id: string) {
     let node = nodes.get(id);
@@ -24,13 +24,13 @@ test('detection shows loading, missing pages allow recovery, and resolved plans 
     terminate() { this.terminated = true; }
   }
   globalThis.Worker = MockWorker as unknown as typeof Worker;
-  let detecting = true, count = 0, layout: Layout = 'document';
+  let detecting = true, count = 0, layout: Layout = regionLayout;
   const area = { x: 0, y: 0, w: 100, h: 140 };
   const controller = createSizeController({
     getCapture: () => ({}), getArea: () => area, getLayout: () => layout,
     getPages: () => count ? [area] : [], getTiles: () => ({ tiles: [], W: 100 }),
-    getDocumentState: () => documentPageState({ detecting, count, overlap: count, source: 'Detected' }),
-    getPlan: (_area, mode) => count || mode !== 'document' ? documentPlan([area], area) : [],
+    getDocumentState: () => documentPageState({ detecting, count, overlap: count, source: 'Detected', content: regionLayout === 'content' }),
+    getPlan: (_area, mode) => count || mode !== regionLayout ? documentPlan([area], area) : [],
     isBusy: () => false,
   });
   controller.schedule();
@@ -39,7 +39,7 @@ test('detection shows loading, missing pages allow recovery, and resolved plans 
   controller.updateDetectionProgress(1, 4);
   assert.equal(element('sizeProgress').value, 0.25);
   assert.match(element('sizeStatus').textContent, /25%/);
-  assert.match(element('sizeStatus').textContent, /Finding pages/);
+  assert.match(element('sizeStatus').textContent, /Finding (pages|content)/);
   assert.equal(element('pdf').disabled, true);
   detecting = false;
   controller.schedule();

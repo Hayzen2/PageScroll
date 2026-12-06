@@ -6,6 +6,7 @@ import { buildImagePDF } from '../shared/pdf-writer.js';
 import { QUALITY_VALUES } from '../shared/format.js';
 import { raster } from './raster.js';
 import { pageScale, encodeImage } from './image-encoding.js';
+import { findContentBlocks } from './content-blocks.js';
 import { findEdges } from './page-edges.js';
 async function sizes(tiles: Tile[], W: number, plan: PagePlan[], preferred: Quality) {
   const first = QUALITY_VALUES.includes(preferred) ? preferred : "lossless";
@@ -64,6 +65,9 @@ scope.onmessage = async ({ data: request }) => {
         break;
       case 'edges':
         scope.postMessage({ type: 'edges', rects: await findEdges(tiles, W, request.H, (done, total) => scope.postMessage({ type: 'edgeProgress', done, total })) });
+        break;
+      case 'content':
+        scope.postMessage({ type: 'edges', rects: await findContentBlocks(tiles, W, request.area, (done, total) => scope.postMessage({ type: 'edgeProgress', done, total })) });
         break;
       case 'png': {
         const { area } = request;

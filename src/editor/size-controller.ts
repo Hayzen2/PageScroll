@@ -1,3 +1,4 @@
+import { isRegionLayout } from '../shared/pagination.js';
 import type { Rect } from '../types/capture.js';
 import type { ExportWorker, Layout, PagePlan, Quality, TileSource } from '../types/export.js';
 import type { documentPageState } from '../shared/document-pages.js';
@@ -24,9 +25,9 @@ export function createSizeController(context: SizeContext) {
 
   function updateSelected() {
     const bytes = results[selectedQuality()];
-    const state = context.getLayout() === 'document' ? context.getDocumentState?.() : null;
+    const state = isRegionLayout(context.getLayout()) ? context.getDocumentState?.() : null;
     const detecting = state?.kind === 'detecting';
-    const label = typeof bytes === 'number' ? formatSize(bytes) : bytes === null ? 'Unavailable' : detecting ? 'Finding pages…' : pending ? 'Calculating…' : state?.blocked ? 'Page edges needed' : '—';
+    const label = typeof bytes === 'number' ? formatSize(bytes) : bytes === null ? 'Unavailable' : detecting ? state?.sizeMessage || 'Finding pages…' : pending ? 'Calculating…' : state?.blocked ? 'Page selection needed' : '—';
     setStatusText($('selectedSize'), label);
     $('pdf').textContent = 'Download PDF';
     const area = context.getArea();
@@ -36,7 +37,7 @@ export function createSizeController(context: SizeContext) {
     $('useA4').hidden = !fallback;
     $('useA4').disabled = context.isBusy() || !hasCapture;
     $('pdf').disabled = context.isBusy() || !hasCapture || bytes === null || !area ||
-      (context.getLayout() === 'document' && (state?.blocked || !context.getPlan(area, 'document').length));
+      (isRegionLayout(context.getLayout()) && (state?.blocked || !context.getPlan(area, context.getLayout()).length));
   }
 
   function cancel() {
@@ -69,12 +70,12 @@ export function createSizeController(context: SizeContext) {
     const area = context.getArea();
     if (!context.getCapture() || !area) return;
     const layout = context.getLayout();
-    const state = layout === 'document' ? context.getDocumentState?.() : null;
-    const nextKey = JSON.stringify([area, layout, layout === 'document' ? context.getPages() : null, state?.kind]);
+    const state = isRegionLayout(layout) ? context.getDocumentState?.() : null;
+    const nextKey = JSON.stringify([area, layout, isRegionLayout(layout) ? context.getPages() : null, state?.kind]);
     if (!force && nextKey === key) return;
     key = nextKey;
     cancel();
-    if (layout === 'document' && (context.getDocumentState?.().blocked || !context.getPlan(area, layout).length)) {
+    if (isRegionLayout(layout) && (context.getDocumentState?.().blocked || !context.getPlan(area, layout).length)) {
       const detecting = state?.kind === 'detecting';
       reset(false, state?.sizeMessage || 'Choose page boundaries to calculate sizes.');
       if (detecting) {
@@ -130,9 +131,9 @@ export function createSizeController(context: SizeContext) {
     get pending() { return pending; },
     selectedQuality, validPlan, updateSelected, schedule, cancel,
     updateDetectionProgress(done: number, total: number) {
-      if (context.getLayout() !== 'document' || context.getDocumentState?.().kind !== 'detecting' || !(total > 0)) return;
+      if (!isRegionLayout(context.getLayout()) || context.getDocumentState?.().kind !== 'detecting' || !(total > 0)) return;
       showProgress(true, done / total);
-      showStatus(`Finding pages · ${Math.round(100 * done / total)}%`);
+      showStatus(`${context.getLayout() === 'content' ? 'Finding content' : 'Finding pages'} · ${Math.round(100 * done / total)}%`);
     },
     invalidate() { key = ''; },
     invalidateWhileDragging() {
