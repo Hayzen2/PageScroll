@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width,initial-scale=1"/>
+  <title>Library · PageScroll</title>
+  <link href="assets/app.css" rel="stylesheet"/>
+</head>
+<body class="min-h-dvh bg-paper font-sans text-base leading-relaxed text-ink antialiased">
+  <header class="border-b border-line">
+    <div class="mx-auto flex min-h-16 max-w-[1240px] items-center justify-between gap-3 px-5 sm:px-8">
+      <a class="flex min-h-11 items-center gap-2.5 font-serif text-2xl font-semibold" href="library.html">
+        <img alt="" class="size-8" src="icons/48.png"/> PageScroll
+      </a>
+      <span class="text-sm text-muted tabular-nums" data-app-version>1.0.0</span>
+    </div>
+  </header>
+  <main class="mx-auto max-w-[1240px] px-4 pt-8 pb-8 sm:px-8 sm:pt-12">
+    <h1 class="font-serif text-4xl leading-tight sm:text-5xl">Capture library</h1>
+    <p class="mt-3 text-base text-muted" id="summary">Opening library…</p>
+    <p class="mt-2 mb-6 max-w-3xl text-base text-muted" id="source">To capture a new page, open it and select Capture page from the PageScroll toolbar menu.</p>
+    <div class="grid grid-cols-2 items-stretch gap-3 border-b border-line pb-4 md:grid-cols-[minmax(0,1fr)_auto_auto]">
+      <label class="col-span-2 flex min-h-11 min-w-0 items-center gap-2 rounded-lg border border-control bg-field px-3 text-muted focus-within:ring-2 focus-within:ring-accent md:col-span-1">
+        <svg aria-hidden="true" class="size-5 shrink-0 fill-none stroke-current stroke-[1.7] [stroke-linecap:round]" viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="6.5"/><path d="m16 16 4 4"/></svg>
+        <input aria-label="Search captures" class="min-w-0 w-full bg-transparent py-2.5 text-base text-ink outline-none focus-visible:outline-none" id="search" placeholder="Search captures" type="search"/>
+      </label>
+      <select aria-label="Sort captures" class="control w-full min-w-0" id="sort">
+        <option value="new">Newest first</option>
+        <option value="old">Oldest first</option>
+        <option value="large">Largest first</option>
+        <option value="title">Name A–Z</option>
+      </select>
+      <button class="control control-danger w-full" disabled id="clear">Delete all</button>
+    </div>
+    <p aria-live="polite" class="py-3 text-accent" hidden id="status" role="status"></p>
+    <section aria-label="Saved captures" id="items"></section>
+    <div class="py-16 text-center sm:py-24" hidden id="empty">
+      <h2 class="mb-2 font-serif text-3xl">No captures yet</h2>
+      <p class="text-base text-muted">Your saved screenshots will appear here.</p>
+    </div>
+    <footer class="mt-4 border-t border-line py-5 text-sm leading-relaxed text-muted">Original screenshots are kept until you delete them. PDF and PNG downloads are separate files.</footer>
+  </main>
+  <script src="library/index.js" type="module"></script>
+</body>
+</html>

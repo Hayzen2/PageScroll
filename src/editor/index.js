@@ -1,0 +1,442 @@
+import { documentPageState } from '../shared/document-pages.js';
+import { captureWarning } from '../shared/capture-warning.js';
+import { createSizeController } from './size-controller.js';
+import { setStatusText } from './progress-view.js';
+import { getCapture, deleteCapture } from '../shared/storage.js';
+import { pdfPlan, documentPlan } from '../shared/pagination.js';
+import { clamp, displayTitle } from '../shared/format.js';
+import { createExportWorker, requestFile } from './worker-client.js';
+import { buildPreview } from './preview.js';
+import { deleteWithConfirmation } from '../shared/delete-action.js';
+const $ = id => document.getElementById(id);
+const params = new URLSearchParams(location.search);
+const controls = ['cropMode', 'reset', 'png', 'pdf', 'x', 'y', 'w', 'h', 'delete', 'zoom', 'layout', 'qualityOptions'];
+let docRects = [], pageSource = "", marking = false, edgeWorker = null, edgeTimer, record, tiles = [], W, H, area, mode = false, drag = null, busy = false, autoFrame = 0;
+function status(text, error = false) {
+  setStatusText($('status'), text);
+  $('status').classList.toggle('text-accent', error);
+}
+function enable() {
+  for (const id of controls)
+    $(id).disabled = busy || !record;
+  for (const id of ['findPages', 'markPage'])
+    $(id).disabled = busy || !record || (id === 'findPages' && !!edgeWorker);
+  for (const id of ['undoPage', 'clearPages'])
+    $(id).disabled = busy || !record || !docRects.length;
+  updatePageStatus();
+  updateSelected();
+}
+function getPlan(a, layout) {
+  return layout === 'document' ? documentPlan(docRects, a) : pdfPlan(a.w, a.h, layout).map(p => ({ ...p, x: a.x, y: a.y + p.start, w: a.w }));
+}
+function cropSet(x, y, w, h) {
+  x = clamp(Math.round(x), 0, W - 1);
+  y = clamp(Math.round(y), 0, H - 1);
+  area = { x, y, w: clamp(Math.round(w), 1, W - x), h: clamp(Math.round(h), 1, H - y) };
+  for (const k of ['x', 'y', 'w', 'h'])
+    $(k).value = area[k];
+  const s = $('selection');
+  s.style.left = 100 * x / W + '%';
+  s.style.top = 100 * y / H + '%';
+  s.style.width = 100 * area.w / W + '%';
+  s.style.height = 100 * area.h / H + '%';
+  s.hidden = !mode && x === 0 && y === 0 && area.w === W && area.h === H;
+  const p = getPlan(area, $('layout').value);
+  setStatusText($('estimate'), `${p.length ? `${p.length} PDF page${p.length === 1 ? '' : 's'} · ` : ''}${area.w.toLocaleString()} × ${area.h.toLocaleString()} px`);
+  updatePageStatus();
+  if (drag) {
+    sizeController.invalidateWhileDragging();
+    updateSelected();
+  }
+  else
+    scheduleSizes();
+}
+function setMode(on) {
+  mode = on;
+  $('preview').classList.toggle('cursor-crosshair', on || marking);
+  $('preview').classList.toggle('touch-none', on || marking);
+  $('cropMode').setAttribute('aria-pressed', String(on));
+  $('cropMode').textContent = on ? 'Done cropping' : 'Crop';
+  cropSet(area.x, area.y, area.w, area.h);
+  status(on ? 'Drag over the screenshot to choose a crop.' : 'Ready to download.');
+}
+async function init() {
+  if (params.has('error'))
+    throw new Error(params.get('error') + '\n\nTry again on an ordinary website. Chrome internal pages and the Web Store restrict script injection.');
+  record = await getCapture(params.get('id'));
+  if (!record)
+    throw new Error('Capture not found. It may have been deleted. Click the extension icon to make a new capture.');
+  $('title').textContent = displayTitle(record.title);
+  $('title').title = displayTitle(record.title);
+  $('meta').textContent = record.url;
+  $('meta').title = record.url;
+  document.title = displayTitle(record.title) + ' — PageScroll';
+  const notice = captureWarning(record.warning);
+  if (notice) {
+    $('warning').textContent = notice;
+    $('warning').hidden = false;
+  }
+  let partialPages;
+  ({ tiles, W, H, docRects, partialPages } = await buildPreview(record, $('tiles')));
+  if (docRects.length) {
+    pageSource = partialPages ? 'Partial' : 'Detected';
+    $('layout').value = 'document';
+  }
+  else if ((record.kind || '').includes('Google Docs') || /docs\.google\.com\/document/.test(record.url || ''))
+    $('layout').value = 'document';
+  updatePageTools();
+  $('preview').style.aspectRatio = `${W} / ${H}`;
+  applyZoom();
+  setStatusText($('dimensions'), `${W.toLocaleString()} × ${H.toLocaleString()} px · ${tiles.length} screen${tiles.length === 1 ? '' : 's'} · ${record.kind || 'Web page'}`);
+  $('message').hidden = true;
+  $('preview').hidden = false;
+  cropSet(0, 0, W, H);
+  enable();
+  status('Ready to crop or download.');
+  if ($('layout').value === 'document' && !docRects.length)
+    findPages();
+}
+function applyZoom() {
+  if (!W)
+    return;
+  const z = $('zoom').value, preview = $('preview');
+  if (z === 'fit') {
+    preview.style.width = '100%';
+    preview.style.maxWidth = W + 'px';
+  }
+  else {
+    preview.style.width = Math.round(W * Number(z) / (window.devicePixelRatio || 1)) + 'px';
+    preview.style.maxWidth = 'none';
+  }
+}
+$('zoom').onchange = applyZoom;
+window.addEventListener('resize', applyZoom);
+function point(cx, cy) {
+  const r = $('preview').getBoundingClientRect();
+  return { x: clamp(Math.round((cx - r.left) * W / r.width), 0, W), y: clamp(Math.round((cy - r.top) * H / r.height), 0, H) };
+}
+function dragRect() {
+  const p = point(drag.cx, drag.cy), a = drag.start;
+  return { x: Math.min(a.x, p.x), y: Math.min(a.y, p.y), w: Math.max(1, Math.abs(a.x - p.x)), h: Math.max(1, Math.abs(a.y - p.y)) };
+}
+function updateDrag() {
+  if (!drag)
+    return;
+  const r = dragRect();
+  if (marking) {
+    const el = $('selection');
+    Object.assign(el.style, { left: 100 * r.x / W + '%', top: 100 * r.y / H + '%', width: 100 * r.w / W + '%', height: 100 * r.h / H + '%' });
+    el.hidden = false;
+  }
+  else
+    cropSet(r.x, r.y, r.w, r.h);
+}
+function autoScroll() {
+  if (!drag)
+    return;
+  const r = $('workspace').getBoundingClientRect();
+  let dy = 0;
+  if (drag.cy < r.top + 50)
+    dy = -Math.min(50, r.top + 50 - drag.cy);
+  if (drag.cy > r.bottom - 50)
+    dy = Math.min(50, drag.cy - r.bottom + 50);
+  if (dy) {
+    $('workspace').scrollTop += dy;
+    updateDrag();
+  }
+  autoFrame = requestAnimationFrame(autoScroll);
+}
+$('preview').addEventListener('pointerdown', e => {
+  if ((!mode && !marking) || busy || e.button !== 0)
+    return;
+  e.preventDefault();
+  drag = { start: point(e.clientX, e.clientY), cx: e.clientX, cy: e.clientY, previous: { ...area } };
+  $('preview').setPointerCapture(e.pointerId);
+  autoFrame = requestAnimationFrame(autoScroll);
+});
+$('preview').addEventListener('pointermove', e => {
+  if (drag) {
+    drag.cx = e.clientX;
+    drag.cy = e.clientY;
+    updateDrag();
+  }
+});
+function finishDrag(e) {
+  if (!drag)
+    return;
+  const d = drag;
+  drag.cx = e.clientX;
+  drag.cy = e.clientY;
+  updateDrag();
+  const r = dragRect();
+  drag = null;
+  cancelAnimationFrame(autoFrame);
+  if (marking) {
+    if (e.type !== 'pointercancel' && r.w >= 20 && r.h >= 20) {
+      if (docRects.some(p => r.y < p.y + p.h && r.y + r.h > p.y)) {
+        status('Pages must not overlap vertically. Remove or clear existing pages first.', true);
+      }
+      else {
+        docRects.push(r);
+        docRects.sort((a, b) => a.y - b.y);
+        pageSource = 'Manual';
+        status('Page added. Drag to add another or select Done.');
+      }
+    }
+    pagesChanged();
+    return;
+  }
+  if (e.type === 'pointercancel' || (Math.abs(e.clientX - pointToScreen(d.start).x) < 3 && Math.abs(e.clientY - pointToScreen(d.start).y) < 3))
+    cropSet(d.previous.x, d.previous.y, d.previous.w, d.previous.h);
+}
+function pointToScreen(p) {
+  const r = $('preview').getBoundingClientRect();
+  return { x: r.left + p.x / W * r.width, y: r.top + p.y / H * r.height };
+}
+$('preview').addEventListener('pointerup', e => {
+  finishDrag(e);
+  scheduleSizes();
+});
+$('preview').addEventListener('pointercancel', e => {
+  finishDrag(e);
+  scheduleSizes();
+});
+$('cropMode').onclick = () => {
+  setMarking(false);
+  setMode(!mode);
+};
+$('reset').onclick = () => {
+  setMarking(false);
+  cropSet(0, 0, W, H);
+  setMode(false);
+};
+for (const k of ['x', 'y', 'w', 'h'])
+  $(k).addEventListener('change', () => {
+    const v = { ...area };
+    const val = Number($(k).value);
+    if (Number.isFinite(val) && $(k).value !== '')
+      v[k] = val;
+    cropSet(v.x, v.y, v.w, v.h);
+  });
+function updatePageTools() {
+  const doc = $('layout').value === 'document';
+  $('pageTools').hidden = !doc;
+  $('pageOutlines').hidden = !doc;
+  $('pageOutlines').replaceChildren();
+  for (const [i, p] of docRects.entries()) {
+    const el = document.createElement('div');
+    el.className = 'absolute pointer-events-none outline outline-dashed outline-1 outline-accent before:content-[attr(data-page)] before:absolute before:top-0 before:left-0 before:bg-accent before:px-1.5 before:text-white before:text-sm';
+    el.dataset.page = i + 1;
+    Object.assign(el.style, { left: 100 * p.x / W + '%', top: 100 * p.y / H + '%', width: 100 * p.w / W + '%', height: 100 * p.h / H + '%' });
+    $('pageOutlines').append(el);
+  }
+  updatePageStatus();
+  $('undoPage').disabled = !docRects.length || busy;
+  $('clearPages').disabled = !docRects.length || busy;
+}
+function getDocumentState() {
+  return documentPageState({ detecting: !!edgeWorker, count: docRects.length, overlap: area ? getPlan(area, 'document').length : docRects.length, source: pageSource });
+}
+function updatePageStatus() {
+  const doc = $('layout').value === 'document';
+  const state = getDocumentState();
+  setStatusText($('pageInfo'), doc ? (marking ? `${docRects.length} ${docRects.length === 1 ? 'page' : 'pages'} · Drag to add` : state.message) : '');
+  $('markPage').textContent = marking ? 'Done' : 'Add page';
+}
+function stopEdges() {
+  clearTimeout(edgeTimer);
+  if (edgeWorker) {
+    edgeWorker.terminate();
+    edgeWorker = null;
+  }
+  $('findPages').disabled = busy || !record;
+  $('findPages').textContent = 'Auto-detect';
+  updatePageStatus();
+}
+function setMarking(on) {
+  const canceledDetection = on && !!edgeWorker;
+  if (on) {
+    stopEdges();
+    if (mode)
+      setMode(false);
+  }
+  marking = on;
+  if (!on && !mode && area && area.x === 0 && area.y === 0 && area.w === W && area.h === H) $('selection').hidden = true;
+  $('preview').classList.toggle('cursor-crosshair', on || mode);
+  $('preview').classList.toggle('touch-none', on || mode);
+  $('markPage').setAttribute('aria-pressed', String(on));
+  updatePageTools();
+  if (canceledDetection && area) scheduleSizes();
+}
+function pagesChanged() {
+  updatePageTools();
+  if (area) {
+    sizeController.invalidate();
+    cropSet(area.x, area.y, area.w, area.h);
+  }
+}
+function findPages() {
+  if (!record || busy) return;
+  setMarking(false);
+  stopEdges();
+  let worker;
+  try { worker = edgeWorker = createExportWorker(); }
+  catch { pagesChanged(); return; }
+  $('findPages').disabled = true;
+  $('findPages').textContent = 'Finding…';
+  updatePageStatus();
+  sizeController.invalidate();
+  scheduleSizes();
+  const finish = (rects = []) => {
+    if (edgeWorker !== worker) return;
+    stopEdges();
+    if (rects.length) {
+      docRects = rects;
+      pageSource = 'Suggested';
+    }
+    pagesChanged();
+    status(rects.length ? 'Review the page outlines.' : docRects.length ? 'Existing page outlines kept.' : 'No page edges found.');
+  };
+  edgeTimer = setTimeout(() => finish(), 60000);
+  worker.onmessage = ({ data: m }) => {
+    if (edgeWorker !== worker) return;
+    if (m.type === 'edgeProgress') {
+      sizeController.updateDetectionProgress(m.done, m.total);
+    } else if (m.type === 'edges') finish(m.rects);
+    else if (m.type === 'error') finish();
+  };
+  worker.onerror = () => finish();
+  try { worker.postMessage({ type: 'edges', tiles, W, H }); }
+  catch { finish(); }
+}
+$('useA4').onclick = () => {
+  $('layout').value = 'a4';
+  $('layout').dispatchEvent(new Event('change'));
+};
+$('markPage').onclick = () => {
+  setMarking(!marking);
+  status(marking ? 'Drag around each page in the preview. Select Done when finished.' : 'Page selection finished.');
+};
+$('undoPage').onclick = () => {
+  stopEdges();
+  docRects.pop();
+  pageSource = 'Manual';
+  pagesChanged();
+};
+$('clearPages').onclick = () => {
+  stopEdges();
+  docRects = [];
+  pageSource = 'Manual';
+  pagesChanged();
+};
+$('findPages').onclick = findPages;
+$('layout').onchange = () => {
+  stopEdges();
+  setMarking(false);
+  pagesChanged();
+  if ($('layout').value === 'document' && !docRects.length)
+    findPages();
+};
+const sizeController = createSizeController({
+  getCapture: () => record,
+  getArea: () => area,
+  getLayout: () => $('layout').value,
+  getPages: () => docRects,
+  getTiles: () => ({ tiles, W }),
+  getPlan,
+  getDocumentState,
+  isBusy: () => busy || !!drag,
+});
+const { selectedQuality, validPlan } = sizeController;
+function updateSelected() {
+  sizeController.updateSelected();
+}
+function scheduleSizes(force = false) {
+  sizeController.schedule(force);
+}
+function cancelSizes() {
+  sizeController.cancel();
+}
+$('qualityOptions').addEventListener('change', updateSelected);
+function filename(ext) {
+  return (displayTitle(record.title).replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').replace(/[. ]+$/, '').trim().slice(0, 100) || 'page-capture') + '.' + ext;
+}
+function download(blob, ext) {
+  const url = URL.createObjectURL(blob), a = document.createElement('a');
+  a.href = url;
+  a.download = filename(ext);
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+async function exportFile(type) {
+  if (busy || !record || drag)
+    return;
+  setMarking(false);
+  const recalculate = sizeController.pending;
+  const resumeEdges = !!edgeWorker;
+  cancelSizes();
+  busy = true;
+  enable();
+  const a = { ...area };
+  const layout = $('layout').value, quality = selectedQuality();
+  stopEdges();
+  try {
+    if (type === 'png') {
+      status('Preparing PNG…');
+      download(await requestFile({ type: 'png', tiles, W, area: a }), 'png');
+    }
+    else {
+      download(await requestFile({ type: 'pdf', tiles, W, plan: validPlan(a, layout), quality }, m => status(`Preparing PDF page ${m.page} of ${m.pages}…`)), 'pdf');
+    }
+    status(`${type.toUpperCase()} download requested.`);
+  }
+  catch (e) {
+    status(e.message || String(e), true);
+  }
+  finally {
+    busy = false;
+    enable();
+    if (resumeEdges && $('layout').value === 'document') findPages();
+    else if (recalculate) scheduleSizes(true);
+  }
+}
+$('png').onclick = () => exportFile('png');
+$('pdf').onclick = () => exportFile('pdf');
+$('delete').onclick = async () => {
+  if (!record || busy || drag) return;
+  const id = record.id;
+  const recalculate = sizeController.pending;
+  await deleteWithConfirmation({
+    message: 'Delete this saved capture? Downloaded PDF and PNG files will remain.',
+    remove: () => deleteCapture(id),
+    onStart: () => {
+      busy = true;
+      enable();
+      cancelSizes();
+      stopEdges();
+      status('Deleting capture…');
+    },
+    onSuccess: () => {
+      record = null;
+      tiles = [];
+      sizeController.clear('Capture deleted.');
+      $('tiles').replaceChildren();
+      location.replace('library.html?deleted=1');
+    },
+    onError: error => {
+      busy = false;
+      enable();
+      if (recalculate) scheduleSizes(true);
+      status(error.message || 'Could not delete capture.', true);
+    },
+  });
+};
+init().catch(e => {
+  $('title').textContent = 'Capture unavailable';
+  $('message').textContent = e.message || String(e);
+  record = null;
+  enable();
+  status('Could not open capture.', true);
+});

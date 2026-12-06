@@ -1,0 +1,49 @@
+@import "tailwindcss";
+
+@theme {
+  --color-paper: #faf9f5;
+  --color-panel: #f0ede5;
+  --color-field: #fffefa;
+  --color-workspace: #eae8e2;
+  --color-selected: #f3e7dd;
+  --color-ink: #302e2a;
+  --color-muted: #625d54;
+  --color-line: #dcd7ce;
+  --color-control: #92897c;
+  --color-accent: #9d4c35;
+  --color-accent-dark: #793b29;
+  --color-danger: #9b302d;
+  --color-danger-soft: #f9ece9;
+  /* Serif only for static headings. User-supplied titles use the system UI
+     family, with explicit Vietnamese-capable fallbacks and no letter spacing. */
+  --font-serif: Georgia, 'Times New Roman', serif;
+  --font-sans: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Arial, sans-serif;
+}
+
+@layer base {
+  :root { color-scheme: light; }
+  :focus-visible { @apply outline-2 outline-offset-2 outline-accent; }
+  [hidden]:not([hidden='until-found']) { display: none !important; }
+}
+
+/* Shared Tailwind component recipes: 44px minimum interactive targets. */
+@layer components {
+  .control {
+    @apply inline-flex min-h-11 max-w-full cursor-pointer items-center justify-center gap-2 rounded-lg border border-control bg-field px-3.5 py-2 text-base leading-snug font-semibold text-ink transition-colors hover:border-muted hover:bg-panel disabled:cursor-not-allowed disabled:opacity-50 aria-pressed:border-accent aria-pressed:bg-selected aria-pressed:text-accent motion-reduce:transition-none;
+  }
+  .control-primary {
+    @apply border-accent bg-accent text-white hover:border-accent-dark hover:bg-accent-dark;
+  }
+  .control-danger {
+    @apply border-danger bg-field text-danger hover:border-danger hover:bg-danger-soft;
+  }
+  .menu-button {
+    @apply flex min-h-14 w-full cursor-pointer items-center gap-3 rounded-lg border border-control bg-field px-3.5 py-3 text-left text-base leading-snug hover:border-muted hover:bg-panel disabled:cursor-not-allowed disabled:opacity-50;
+  }
+  .menu-button-primary {
+    @apply border-accent bg-accent text-white hover:border-accent-dark hover:bg-accent-dark;
+  }
+  .menu-button-danger {
+    @apply border-danger text-danger hover:border-danger hover:bg-danger-soft;
+  }
+}

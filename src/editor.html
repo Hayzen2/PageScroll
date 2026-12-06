@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="en">
+ <head>
+  <meta charset="utf-8"/>
+  <meta content="width=device-width,initial-scale=1" name="viewport"/>
+  <title>
+   PageScroll Capture
+  </title>
+  <link href="assets/app.css" rel="stylesheet"/>
+ </head>
+ <body class="flex min-h-dvh flex-col bg-paper font-sans text-base leading-relaxed text-ink antialiased lg:h-dvh">
+  <header class="flex shrink-0 flex-wrap items-center gap-x-5 gap-y-3 border-b border-line bg-paper px-4 py-3 sm:px-5">
+    <a class="flex min-h-11 shrink-0 items-center gap-2.5 font-serif text-2xl font-semibold" href="library.html">
+      <img alt="" class="size-8" src="icons/48.png"/> PageScroll
+    </a>
+    <div class="order-last min-w-0 basis-full font-sans lg:order-0 lg:flex-1 lg:basis-auto" dir="auto">
+      <div class="wrap-anywhere text-base leading-snug font-semibold lg:truncate" id="title">Opening capture…</div>
+      <div class="mt-1 truncate text-sm text-muted" id="meta"></div>
+    </div>
+    <nav class="ml-auto flex flex-wrap items-center gap-2 max-sm:ml-0 max-sm:w-full max-sm:[&>a]:flex-1 max-sm:[&>button]:flex-1" aria-label="Capture actions">
+      <a class="control" href="library.html">Library</a>
+      <button class="control control-danger" disabled id="delete" type="button">
+        <svg aria-hidden="true" class="size-5 shrink-0 fill-none stroke-current stroke-[1.7] [stroke-linecap:round] [stroke-linejoin:round]" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 10v7m4-7v7"/></svg>
+        Delete capture
+      </button>
+    </nav>
+  </header>
+  <main class="flex min-h-0 min-w-0 flex-1 flex-col lg:flex-row">
+   <section class="flex h-[58dvh] min-h-[320px] min-w-0 flex-col lg:h-auto lg:min-h-0 lg:flex-1">
+    <div class="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-panel px-3 py-3 sm:px-4">
+     <div class="flex flex-wrap items-center gap-2">
+      <button aria-pressed="false" class="control" disabled="" id="cropMode">
+       Crop
+      </button>
+      <button class="control" disabled="" id="reset">
+       Reset crop
+      </button>
+     </div>
+     <div class="flex flex-wrap items-center gap-2">
+      <label class="text-sm leading-relaxed text-muted" for="zoom">
+       Zoom
+      </label>
+      <select class="control min-w-0 w-auto max-w-full" disabled="" id="zoom">
+       <option value="fit">
+        Fit width
+       </option>
+       <option value="1">
+        100% · actual pixels
+       </option>
+       <option value="2">
+        200%
+       </option>
+      </select>
+     </div>
+    </div>
+    <div class="relative min-h-0 min-w-0 flex-1 overflow-auto overscroll-contain bg-workspace p-3 sm:p-6" id="workspace">
+     <div class="mx-auto max-w-2xl whitespace-pre-wrap rounded-md border border-line bg-paper p-6" id="message">
+      Loading screenshot…
+     </div>
+     <div class="relative mx-auto w-full select-none overflow-hidden bg-white shadow-sm ring-1 ring-line" hidden="" id="preview">
+      <div class="absolute inset-0 pointer-events-none [&amp;&gt;img]:absolute [&amp;&gt;img]:block [&amp;&gt;img]:w-full [&amp;&gt;img]:object-fill" id="tiles">
+      </div>
+      <div aria-hidden="true" class="absolute inset-0 pointer-events-none" id="pageOutlines">
+      </div>
+      <div class="absolute z-20 pointer-events-none border-2 border-accent shadow-[0_0_0_200000px_#302e2a55] before:content-['Selection'] before:absolute before:bg-accent before:px-1 before:text-sm before:text-white" hidden="" id="selection">
+      </div>
+     </div>
+    </div>
+    <div class="grid grid-cols-1 gap-x-3 gap-y-1 border-t border-line bg-panel px-4 py-2 text-sm text-muted sm:grid-cols-2">
+     <span class="h-5 truncate leading-5" id="dimensions">
+      Preparing capture…
+     </span>
+     <span class="h-5 truncate leading-5 sm:text-right" aria-live="polite" id="status" role="status">
+      Preparing preview…
+     </span>
+    </div>
+   </section>
+   <aside class="flex min-w-0 w-full shrink-0 flex-col border-t border-line bg-paper lg:w-[392px] lg:border-t-0 lg:border-l">
+    <div class="min-h-0 flex-1 px-4 pt-5 sm:px-6 lg:overflow-auto lg:[scrollbar-gutter:stable] lg:px-5">
+     <div class="intro">
+      <h1 class="font-serif text-3xl leading-tight">
+       Export
+      </h1>
+     </div>
+     <p class="mt-3 rounded-md border border-line bg-[#f2e9dc] p-3 text-sm leading-relaxed text-[#7a5238]" hidden="" id="warning">
+     </p>
+     <section class="border-b border-line py-3">
+      <div class="mb-2 flex items-center justify-between gap-2">
+       <h2 class="text-base font-semibold">
+        Page layout
+       </h2>
+      </div>
+      <label class="sr-only" for="layout">
+       PDF page layout
+      </label>
+      <select class="control min-w-0 w-full text-left font-medium" disabled="" id="layout">
+       <option id="docOption" value="document">
+        Original document pages · 1:1
+       </option>
+       <option value="a4">
+        A4 · multiple pages
+       </option>
+       <option value="letter">
+        Letter · multiple pages
+       </option>
+       <option value="long">
+        Single long page
+       </option>
+      </select>
+      <div class="mt-2 space-y-2" hidden id="pageTools">
+       <p class="h-5 truncate text-sm leading-5 text-muted" id="pageInfo" role="status" aria-live="polite"></p>
+       <div class="grid grid-cols-2 gap-2" id="pageActions">
+        <button class="control h-11 min-w-0 px-2 whitespace-nowrap" disabled id="findPages" type="button" title="Find page boundaries automatically">Auto-detect</button>
+        <button aria-pressed="false" class="control h-11 min-w-0 px-2 whitespace-nowrap" disabled id="markPage" type="button" title="Draw a rectangle around each page in the preview">Add page</button>
+        <button class="control h-11 min-w-0 px-2 whitespace-nowrap" disabled id="undoPage" type="button" title="Remove the bottommost page outline">Remove last</button>
+        <button class="control control-danger h-11 min-w-0 px-2 whitespace-nowrap" disabled id="clearPages" type="button" title="Remove all page outlines, not the capture">Clear all</button>
+       </div>
+      </div>
+      <p class="mt-2 h-5 truncate text-sm font-medium leading-5" id="estimate">—</p>
+     </section>
+     <section class="border-b border-line py-3">
+      <div class="mb-2 flex items-center justify-between gap-2">
+       <h2 class="text-base font-semibold">
+        Image quality
+       </h2>
+       <span class="text-sm font-medium text-muted">
+        PDF size
+       </span>
+      </div>
+      <!-- A permanent status slot: changing progress never changes the flow. -->
+      <div class="mb-2 space-y-1" id="sizeActivity">
+       <p aria-live="polite" class="h-5 truncate text-sm leading-5 text-muted" id="sizeStatus" role="status">Preparing sizes…</p>
+       <progress class="invisible block h-1 w-full accent-accent" aria-label="PDF preparation progress" aria-hidden="true" id="sizeProgress" max="1" value="0"></progress>
+      </div>
+      <fieldset class="space-y-2 disabled:opacity-50" disabled="" id="qualityOptions">
+       <legend class="sr-only">
+        PDF image quality
+       </legend>
+       <label class="grid min-h-14 cursor-pointer grid-cols-[auto_minmax(0,1fr)_6rem] items-center gap-x-2 rounded-lg border border-control px-3 py-2 hover:bg-panel has-checked:border-accent has-checked:bg-selected">
+        <input checked="" class="size-5 shrink-0 accent-accent" name="quality" type="radio" value="lossless"/>
+        <span class="min-w-0 flex-1">
+         <strong class="block text-base font-semibold">
+          Lossless
+         </strong>
+         <small class="block text-sm leading-snug text-muted">
+          Original pixels
+         </small>
+        </span>
+        <span class="min-w-0 truncate text-right text-base font-semibold tabular-nums" data-size="lossless">
+         —
+        </span>
+       </label>
+       <label class="grid min-h-14 cursor-pointer grid-cols-[auto_minmax(0,1fr)_6rem] items-center gap-x-2 rounded-lg border border-control px-3 py-2 hover:bg-panel has-checked:border-accent has-checked:bg-selected">
+        <input class="size-5 shrink-0 accent-accent" name="quality" type="radio" value="0.98"/>
+        <span class="min-w-0 flex-1">
+         <strong class="block text-base font-semibold">
+          High
+         </strong>
+         <small class="block text-sm leading-snug text-muted">
+          98% JPEG
+         </small>
+        </span>
+        <span class="min-w-0 truncate text-right text-base font-semibold tabular-nums" data-size="0.98">
+         —
+        </span>
+       </label>
+       <label class="grid min-h-14 cursor-pointer grid-cols-[auto_minmax(0,1fr)_6rem] items-center gap-x-2 rounded-lg border border-control px-3 py-2 hover:bg-panel has-checked:border-accent has-checked:bg-selected">
+        <input class="size-5 shrink-0 accent-accent" name="quality" type="radio" value="0.82"/>
+        <span class="min-w-0 flex-1">
+         <strong class="block text-base font-semibold">
+          Balanced
+         </strong>
+         <small class="block text-sm leading-snug text-muted">
+          82% JPEG
+         </small>
+        </span>
+        <span class="min-w-0 truncate text-right text-base font-semibold tabular-nums" data-size="0.82">
+         —
+        </span>
+       </label>
+       <label class="grid min-h-14 cursor-pointer grid-cols-[auto_minmax(0,1fr)_6rem] items-center gap-x-2 rounded-lg border border-control px-3 py-2 hover:bg-panel has-checked:border-accent has-checked:bg-selected">
+        <input class="size-5 shrink-0 accent-accent" name="quality" type="radio" value="0.65"/>
+        <span class="min-w-0 flex-1">
+         <strong class="block text-base font-semibold">
+          Small file
+         </strong>
+         <small class="block text-sm leading-snug text-muted">
+          65% JPEG
+         </small>
+        </span>
+        <span class="min-w-0 truncate text-right text-base font-semibold tabular-nums" data-size="0.65">
+         —
+        </span>
+       </label>
+      </fieldset>
+     </section>
+     <details class="border-b border-line py-3">
+      <summary class="flex min-h-11 cursor-pointer list-none items-center justify-between rounded-lg border border-control bg-field px-3 py-2 hover:bg-panel">
+       <h2 class="text-base font-semibold">
+        Crop coordinates
+       </h2>
+       <span class="text-muted">
+        ⌄
+       </span>
+      </summary>
+      <p class="text-sm leading-relaxed text-muted mt-2">
+       Use Crop in the toolbar or enter pixel coordinates.
+      </p>
+      <div class="mt-3 grid grid-cols-2 gap-3">
+       <label class="text-sm text-muted">
+        Left (px)
+        <input class="control mt-1 min-w-0 w-full font-normal" disabled="" id="x" min="0" step="1" type="number"/>
+       </label>
+       <label class="text-sm text-muted">
+        Top (px)
+        <input class="control mt-1 min-w-0 w-full font-normal" disabled="" id="y" min="0" step="1" type="number"/>
+       </label>
+       <label class="text-sm text-muted">
+        Width (px)
+        <input class="control mt-1 min-w-0 w-full font-normal" disabled="" id="w" min="1" step="1" type="number"/>
+       </label>
+       <label class="text-sm text-muted">
+        Height (px)
+        <input class="control mt-1 min-w-0 w-full font-normal" disabled="" id="h" min="1" step="1" type="number"/>
+       </label>
+      </div>
+     </details>
+    </div>
+    <div class="shrink-0 space-y-3 border-t border-line bg-paper px-4 py-4 sm:px-6 lg:px-5">
+     <div class="flex h-7 items-center justify-between gap-2 text-sm text-muted">
+      <span>
+       PDF file size
+      </span>
+      <strong class="min-w-0 truncate font-sans text-lg font-semibold text-ink tabular-nums" id="selectedSize">
+       —
+      </strong>
+     </div>
+     <div class="grid h-12 grid-cols-1" id="pdfAction">
+      <button class="control control-primary col-start-1 row-start-1 h-12 w-full" hidden id="useA4" type="button">Use A4 instead</button>
+      <button class="control control-primary col-start-1 row-start-1 h-12 w-full" disabled id="pdf">Download PDF</button>
+     </div>
+     <button class="control h-12 w-full whitespace-nowrap" disabled="" id="png">
+      Download PNG
+      <small class="text-sm font-normal text-muted">
+       · lossless
+      </small>
+     </button>
+    </div>
+   </aside>
+  </main>
+  <script src="editor/index.js" type="module">
+  </script>
+ </body>
+</html>
