@@ -1,0 +1,6 @@
+# Exclude generated build artifacts from language statistics
+dist/** linguist-generated=true
+.build/** linguist-generated=true
+
+# Exclude third-party dependencies
+node_modules/** linguist-vendored=true
