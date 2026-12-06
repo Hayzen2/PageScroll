@@ -33,13 +33,14 @@ If you already have a built extension, load the extracted folder containing `man
 
 ## Development
 
-Built with JavaScript (ES modules), HTML, Tailwind CSS 4, and Chrome Manifest V3. IndexedDB handles storage; Canvas and Web Workers handle image processing and exports. No backend or runtime npm dependencies are required.
+Built with strict TypeScript (compiled to native JavaScript ES modules), HTML, Tailwind CSS 4, and Chrome Manifest V3. IndexedDB handles storage; Canvas and Web Workers handle image processing and exports. No backend or runtime npm dependencies are required.
 
 | Command | Description |
 | --- | --- |
 | `npm run build` | Build the extension into `dist/` |
-| `npm test` | Run automated tests |
-| `npm run check` | Check source files, run tests, and build |
+| `npm run typecheck` | Check TypeScript without emitting files |
+| `npm test` | Compile and run automated tests |
+| `npm run check` | Build, validate extension files, and run tests |
 
 ```text
 src/
@@ -49,12 +50,13 @@ src/
 ├── popup/        # Toolbar menu
 ├── shared/       # Storage and utilities
 ├── workers/      # Image processing and PDF export
+├── types/        # Capture, worker and Chrome API contracts
 └── styles/       # Tailwind design system
 scripts/          # Build and validation
 tests/           # Automated tests
 ```
 
-Edit `src/`, rebuild, then reload the extension in Chrome. Do not edit `dist/` directly.
+Edit `src/`, rebuild, then reload the extension in Chrome. Do not edit `dist/` directly. TypeScript sources use `.js` import specifiers because Chrome runs the emitted ES modules. The local Chrome API declarations cover only APIs used by PageScroll.
 
 ## 🔒 Local storage and privacy
 

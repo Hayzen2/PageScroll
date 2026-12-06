@@ -12,4 +12,12 @@ PageScroll's original project code is offered under the MIT License (see [LICENS
 
 Tailwind CSS is a development dependency used to compile the extension's stylesheet. The generated stylesheet includes Tailwind CSS material. Retain the original Tailwind license text in both the source and distributed extension.
 
-The inspected PageScroll package declares no runtime npm dependencies and one direct development dependency, Tailwind CSS. Review any new dependencies, assets and bundled third-party material before publishing future builds. This notice is not a comprehensive legal audit of all development tools or their transitive dependencies.
+## Development-only tooling
+
+- TypeScript 5.8.3 — Apache-2.0; https://github.com/microsoft/TypeScript
+- Node.js type definitions (`@types/node` 25.1.0) — MIT; https://github.com/DefinitelyTyped/DefinitelyTyped
+- `undici-types` 7.16.0 (transitive type dependency) — MIT; https://github.com/nodejs/undici
+
+These packages are used only during development. Their compiler, declaration files and package contents are not distributed in the Chrome extension. When installing dependencies, retain the license notices included in their npm packages.
+
+PageScroll declares no runtime npm dependencies. Review new dependencies, assets and bundled third-party material before publication. This notice is not a comprehensive legal audit.
