@@ -10,7 +10,11 @@
   <img src="https://img.shields.io/badge/TypeScript-3178C6?logo=typescript&logoColor=white" alt="TypeScript">
   <img src="https://img.shields.io/badge/Tailwind_CSS-06B6D4?logo=tailwindcss&logoColor=white" alt="Tailwind CSS">
 </p>
-# <img src="src/icons/48.png" alt="" width="28"> PageScroll
+<h1 align="center">
+  <img src="src/icons/48.png" alt="PageScroll logo" width="64">
+  <br>
+  PageScroll
+</h1>
 
 Capture full webpages, crop what you need, and export to PDF or PNG. PageScroll keeps your screenshots in a local library so you can revisit them anytime.
 
