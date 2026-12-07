@@ -5,7 +5,8 @@
   "description": "Capture, organize, crop and export full-page screenshots in a local library.",
   "permissions": [
     "activeTab",
-    "scripting"
+    "scripting",
+    "debugger"
   ],
   "background": {
     "service_worker": "background/index.js",
@@ -35,5 +36,5 @@
       }
     }
   },
-  "minimum_chrome_version": "111"
+  "minimum_chrome_version": "118"
 }

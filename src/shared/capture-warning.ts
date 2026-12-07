@@ -3,7 +3,7 @@ export function captureWarning(warning = '') {
   if (!warning) return '';
   const text = String(warning);
   const notes = [];
-  if (/stopped by you|capture stopped/i.test(text)) notes.push('Partial capture saved.');
+  if (/stopped by you|capture stopped|capture interrupted/i.test(text)) notes.push('Partial capture saved.');
   if (/240.screen|stopped scrolling|viewer was not detected|one screen/i.test(text) && !notes.length) notes.push('Capture may be incomplete.');
   if (/visible horizontal width|clipped width|edges may be clipped/i.test(text)) notes.push('Edges may be clipped. Zoom out and recapture.');
   // Page boundary issues have their own actionable status in the layout section.

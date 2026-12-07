@@ -7,7 +7,7 @@ Capture full webpages, crop what you need, and export to PDF or PNG. PageScroll 
 ## ✨ Features
 
 - Full-page scrolling capture, including internal scroll areas and Google Docs.
-- Stop a capture at any time and save the captured portion.
+- Capture while browsing other tabs; stop at any time to save the captured portion.
 - Crop, zoom, and detect or manually select document pages.
 - Export as PNG or PDF (original paper pages, content blocks, A4, Letter, or one long page).
 - Choose image quality and see the calculated PDF size before downloading.
@@ -16,7 +16,7 @@ Capture full webpages, crop what you need, and export to PDF or PNG. PageScroll 
 
 ## 🛠 Getting started
 
-**Requirements:** Chrome 111+, Node.js 20+ and npm (for development).
+**Requirements:** Chrome 118+, Node.js 20+ and npm (for development).
 
 From the project directory, run:
 
@@ -27,7 +27,8 @@ npm run build
 
 1. Open `chrome://extensions/` and enable **Developer mode**.
 2. Click **Load unpacked** and select the generated `dist/` folder.
-3. Pin PageScroll, open a webpage, and choose **Capture page**.
+3. Pin PageScroll, open a webpage, and choose **Capture page**. You can switch tabs during capture.
+4. When the capture finishes, open **View library** if you are on another tab. The toolbar shows a check mark when it is saved.
 
 If you already have a built extension, load the extracted folder containing `manifest.json` instead. No Node.js installation is needed.
 
@@ -64,16 +65,19 @@ Captures, page titles, and URLs are stored in your browser using IndexedDB. Noth
 
 When updating, replace the files in the same extension directory and reload it. Do not uninstall it or change its ID if you want to keep your library. Downloaded PDFs and PNGs are separate files.
 
+The `debugger` permission is required for tab-specific screenshots. Chrome displays its own debugging banner while a capture is running. PageScroll attaches only to the user-selected tab, requests PNG screenshots, and detaches when the job ends. `activeTab` and `scripting` are used for scrolling and measuring the same document. No all-sites host permission is required.
+
 ## Content blocks
 
 Choose **Content blocks · 1 per page** for vertically stacked images or question panels. Auto-detect scans the current crop for whitespace between blocks, not paper edges. Review the outlines before exporting; use Add page, Remove last or Clear all to adjust them. Detection is visual, so adjacent images without a gap or images containing large white bands may need manual selection.
 
 ## Known limitations
 
-- Restricted Chrome pages cannot be captured. Infinite scrolling and dynamic viewers may produce incomplete captures.
+- Restricted Chrome pages cannot be captured. Keep the source tab open; navigation, closing the tab, browser policies or cancelling the debugging banner can interrupt a capture. Collected frames are saved when possible.
+- Background rendering may be slower or incomplete on dynamic or lazy-loaded pages; verify the result in the library.
 - Google Docs page detection works best with both page edges visible. Use manual selection or A4 if detection fails.
 - PDFs contain screenshot images, not editable text. Lossless export cannot restore missing detail.
-- Full Chrome integration is still being tested.
+- Background capture uses Chrome DevTools Protocol (CDP); full installed-extension and live Google Docs integration are still being tested.
 
 ## License
 

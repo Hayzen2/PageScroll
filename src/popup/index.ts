@@ -20,7 +20,7 @@ function render(s: CaptureStatus) {
   $('progress').hidden = !running;
   $('start').hidden = running;
   $('start').disabled = busy || !canStart;
-  $('library').disabled = busy || running;
+  $('library').disabled = busy;
   $('stop').hidden = !running;
   $('stop').disabled = busy || finishing || !!stopping;
   if (running) {
@@ -31,10 +31,10 @@ function render(s: CaptureStatus) {
     $('percent').textContent = percent + '%';
     $('screens').textContent = `${s.screens || 0} ${(s.screens || 0) === 1 ? 'screen' : 'screens'}`;
     $('source').textContent = s.title ? displayTitle(s.title) : '';
-    hint('Keep this tab selected.');
+    hint('You can switch tabs while capturing.');
   }
   else
-    hint(canStart ? '' : 'Open a regular webpage to capture it.');
+    hint(s.notice || (canStart ? '' : 'Open a regular webpage to capture it.'));
 }
 async function refresh() {
   if (busy || polling)

@@ -4,6 +4,7 @@ import { formatSize as size, displayTitle, searchKey } from '../shared/format.js
 import { deleteWithConfirmation } from '../shared/delete-action.js';
 import { $ } from './elements.js';
 import { errorMessage } from '../shared/dom.js';
+import { subscribeCaptureSaved } from '../shared/capture-events.js';
 let items: CaptureSummary[] = [], urls: string[] = [], refreshVersion = 0;
 const date = (n: number) => new Date(n).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string): HTMLElementTagNameMap[K] => {
@@ -113,7 +114,8 @@ document.addEventListener('visibilitychange', () => {
   if (!document.hidden)
     refresh();
 });
-window.addEventListener('pagehide', release);
+const unsubscribe = subscribeCaptureSaved(refresh);
+window.addEventListener('pagehide', () => { release(); unsubscribe(); });
 if (new URLSearchParams(location.search).get('deleted') === '1') {
   note('Capture deleted.');
   history.replaceState(null, '', 'library.html');
