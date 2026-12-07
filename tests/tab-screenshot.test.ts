@@ -30,8 +30,11 @@ test('tab-specific PNG screenshots remain bound to the original tab and detach e
 
 test('external debugger cancellation stops further capture and cleans up the listener', async () => {
   const f = fakeDebugger();
-  const session = await openScreenshotSession(42, f.api);
+  const reasons: string[] = [];
+  const session = await openScreenshotSession(42, f.api, reason => reasons.push(reason));
+  f.detachEvent(99);
   f.detachEvent(42);
+  assert.deepEqual(reasons, ['canceled_by_user']);
   await assert.rejects(session.screenshot(), /ended the capture session/);
   await session.close();
   assert.equal(f.calls.length, 1);

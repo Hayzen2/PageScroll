@@ -14,6 +14,7 @@ Tailwind CSS is a development dependency used to compile the extension's stylesh
 
 ## Development-only tooling
 
+- sharp 0.34.1 — Apache-2.0; https://sharp.pixelplumbing.com (build-time SVG rasterization; native dependencies remain development-only)
 - TypeScript 5.8.3 — Apache-2.0; https://github.com/microsoft/TypeScript
 - Node.js type definitions (`@types/node` 25.1.0) — MIT; https://github.com/DefinitelyTyped/DefinitelyTyped
 - `undici-types` 7.16.0 (transitive type dependency) — MIT; https://github.com/nodejs/undici

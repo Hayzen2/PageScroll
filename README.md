@@ -1,16 +1,8 @@
-<p align="center">
-  <a href="../../releases/tag/v1.0.0-beta.1">
-    <img src="https://img.shields.io/badge/Download_PageScroll-v1.0.0--beta.1-9d4c35?style=for-the-badge&logo=github&logoColor=white" alt="Download PageScroll" height="40">
-  </a>
-</p>
-<p align="center">
-  <a href="LICENSE">
-    <img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="MIT License">
-  </a>
-  <img src="https://img.shields.io/badge/TypeScript-3178C6?logo=typescript&logoColor=white" alt="TypeScript">
-  <img src="https://img.shields.io/badge/Tailwind_CSS-06B6D4?logo=tailwindcss&logoColor=white" alt="Tailwind CSS">
-</p>
-# <img src="src/icons/48.png" alt="" width="28"> PageScroll
+<h1 align="center">
+  <img src="src/icons/pagescroll.svg" alt="PageScroll logo" width="64">
+  <br>
+  PageScroll
+</h1>
 
 Capture full webpages, crop what you need, and export to PDF or PNG. PageScroll keeps your screenshots in a local library so you can revisit them anytime.
 
@@ -19,7 +11,7 @@ Capture full webpages, crop what you need, and export to PDF or PNG. PageScroll 
 ## ✨ Features
 
 - Full-page scrolling capture, including internal scroll areas and Google Docs.
-- Capture while browsing other tabs; stop at any time to save the captured portion.
+- Capture while browsing other tabs; stop to save and open the captured portion.
 - Crop, zoom, and detect or manually select document pages.
 - Export as PNG or PDF (original paper pages, content blocks, A4, Letter, or one long page).
 - Choose image quality and see the calculated PDF size before downloading.
@@ -40,7 +32,7 @@ npm run build
 1. Open `chrome://extensions/` and enable **Developer mode**.
 2. Click **Load unpacked** and select the generated `dist/` folder.
 3. Pin PageScroll, open a webpage, and choose **Capture page**. You can switch tabs during capture.
-4. When the capture finishes, open **View library** if you are on another tab. The toolbar shows a check mark when it is saved.
+4. When the capture finishes, open **View library** if you are on another tab. The toolbar shows a check mark for up to 10 seconds when it is saved. To stop early, use **Stop capture** or **Cancel** in Chrome’s debugging banner. Both open the saved portion in the editor, even from another tab, if at least one screenshot was collected.
 
 If you already have a built extension, load the extracted folder containing `manifest.json` instead. No Node.js installation is needed.
 
@@ -69,7 +61,7 @@ scripts/          # Build and validation
 tests/           # Automated tests
 ```
 
-Edit `src/`, rebuild, then reload the extension in Chrome. Do not edit `dist/` directly. TypeScript sources use `.js` import specifiers because Chrome runs the emitted ES modules. The local Chrome API declarations cover only APIs used by PageScroll.
+Edit `src/`, rebuild, then reload the extension in Chrome. Do not edit `dist/` directly. TypeScript sources use `.js` import specifiers because Chrome runs the emitted ES modules. The local Chrome API declarations cover only APIs used by PageScroll. The single icon source is `src/icons/pagescroll.svg`; the build generates the PNG sizes required by Chrome using sharp (development only).
 
 ## 🔒 Local storage and privacy
 
@@ -85,7 +77,7 @@ Choose **Content blocks · 1 per page** for vertically stacked images or questio
 
 ## Known limitations
 
-- Restricted Chrome pages cannot be captured. Keep the source tab open; navigation, closing the tab, browser policies or cancelling the debugging banner can interrupt a capture. Collected frames are saved when possible.
+- Restricted Chrome pages cannot be captured. Keep the source tab open; navigation, closing the tab or browser policies can interrupt a capture. Collected frames are saved when possible. Cancelling before the first screenshot leaves no saved capture.
 - Background rendering may be slower or incomplete on dynamic or lazy-loaded pages; verify the result in the library.
 - Google Docs page detection works best with both page edges visible. Use manual selection or A4 if detection fails.
 - PDFs contain screenshot images, not editable text. Lossless export cannot restore missing detail.

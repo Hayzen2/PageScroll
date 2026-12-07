@@ -7,6 +7,11 @@ import { pageCommand } from './page-command.js';
 import { openScreenshotSession } from './tab-screenshot.js';
 import type { ScreenshotSession } from './tab-screenshot.js';
 import { notifyCaptureSaved } from '../shared/capture-events.js';
+import { createCaptureBadge } from './capture-badge.js';
+
+const { set: badge } = createCaptureBadge(chrome.action);
+// Clear a stale badge if the service worker was interrupted and restarted.
+void badge('');
 function isPopupRequest(message: unknown): message is PopupRequest {
   if (!message || typeof message !== 'object' || !('type' in message)) return false;
   return message.type === 'status' || message.type === 'stop' || message.type === 'library' || (message.type === 'start' && 'tabId' in message && typeof message.tabId === 'number' && Number.isInteger(message.tabId));
@@ -30,6 +35,7 @@ async function capture(tab: ChromeTab & { id: number }, initialDocumentId: strin
   const id = crypto.randomUUID();
   const documentId = initialDocumentId;
   let started = false, switched = false;
+  let capturedAny = false;
   let session: ScreenshotSession | undefined;
   const activated = (info: ChromeActiveInfo) => {
     if (info.windowId === tab.windowId && info.tabId !== tab.id)
@@ -48,17 +54,14 @@ async function capture(tab: ChromeTab & { id: number }, initialDocumentId: strin
     if (result === true) throw new Error('Missing viewport measurement.');
     return result;
   };
-  const badge = async (text: string) => {
-    try {
-      await chrome.action.setBadgeText({ text });
-    }
-    catch {
-    }
-  };
   try {
     await chrome.action.setBadgeBackgroundColor({ color: '#a5573f' }).catch(() => {});
     await badge('…');
-    session = await openScreenshotSession(tab.id);
+    session = await openScreenshotSession(tab.id, chrome.debugger, reason => {
+      // Chrome's banner Cancel button is a user-requested stop, just like
+      // the popup button. Other detach reasons remain unexpected interruptions.
+      if (reason === 'canceled_by_user' && job) job.stopRequested = true;
+    });
     started = true;
     let m = await run('init');
     if (m.w < 1 || m.h < 1)
@@ -85,6 +88,7 @@ async function capture(tab: ChromeTab & { id: number }, initialDocumentId: strin
         if (Math.abs(after.y - m.y) > 1 || !sameRect(after, m))
           throw new Error('The page moved during capture. Retry.');
         frames.push({ ...m, blob });
+        capturedAny = true;
         covered = Math.max(covered, m.y + m.h);
         m = after;
         job.screens = frames.length;
@@ -109,14 +113,17 @@ async function capture(tab: ChromeTab & { id: number }, initialDocumentId: strin
         m = next;
       }
     } catch (error) {
-      if (!frames.length) throw error;
-      warning = 'Capture interrupted. ' + errorMessage(error);
+      if (!job.stopRequested) {
+        if (!frames.length) throw error;
+        warning = 'Capture interrupted. ' + errorMessage(error);
+      }
     }
     job.phase = 'finishing';
     if (job.stopRequested) {
       if (!frames.length) {
         await runCommand('restore');
         started = false;
+        notice = 'Capture stopped before any screenshot was saved.';
         await badge('');
         return;
       }
@@ -150,19 +157,26 @@ async function capture(tab: ChromeTab & { id: number }, initialDocumentId: strin
     }
     started = false;
     await saveCapture({ id, created: Date.now(), title: tab.title || 'Web page', url: tab.url || '', width: base.w, height, frames, warning, docPages, kind: base.kind });
-    // Saving is complete before detaching or opening any UI. Never steal focus
-    // if the user moved away from the source tab/window during capture.
+    // Save before opening any UI. Normal background completion is silent;
+    // an explicit stop opens the saved capture even if the user switched tabs.
     notice = warning ? 'Capture saved. Review it in the library.' : 'Capture saved to library.';
     notifyCaptureSaved();
     await badge('✓');
     await session.close().catch(() => {});
     session = undefined;
     try {
-      const window = await chrome.windows.getLastFocused();
-      const [active] = await chrome.tabs.query({ active: true, windowId: tab.windowId });
-      if (!switched && window.focused && window.id === tab.windowId && active?.id === tab.id) {
-        await chrome.tabs.create({ url: chrome.runtime.getURL('editor.html?id=' + encodeURIComponent(id)), active: true, windowId: tab.windowId });
+      const url = chrome.runtime.getURL('editor.html?id=' + encodeURIComponent(id));
+      if (job.stopRequested) {
+        // With no windowId, Chrome opens the editor in the current browser window.
+        await chrome.tabs.create({ url, active: true });
         await badge('');
+      } else {
+        const window = await chrome.windows.getLastFocused();
+        const [active] = await chrome.tabs.query({ active: true, windowId: tab.windowId });
+        if (!switched && window.focused && window.id === tab.windowId && active?.id === tab.id) {
+          await chrome.tabs.create({ url, active: true, windowId: tab.windowId });
+          await badge('');
+        }
       }
     } catch { /* Capture is saved; library remains available. */ }
   }
@@ -174,8 +188,13 @@ async function capture(tab: ChromeTab & { id: number }, initialDocumentId: strin
       catch {
       }
     }
-    await badge('!');
-    notice = 'Capture failed: ' + errorMessage(error);
+    if (job.stopRequested && !capturedAny) {
+      notice = 'Capture stopped before any screenshot was saved.';
+      await badge('');
+    } else {
+      await badge('!');
+      notice = 'Capture failed: ' + errorMessage(error);
+    }
   }
   finally {
     await session?.close().catch(() => {});

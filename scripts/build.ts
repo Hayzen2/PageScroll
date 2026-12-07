@@ -3,6 +3,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { cp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { buildIcons } from './icons.js';
 
 const require = createRequire(import.meta.url);
 const root = fileURLToPath(new URL('../../', import.meta.url));
@@ -46,6 +47,7 @@ const css = compiler.build([...candidates].filter(Boolean));
 await rm(output, { recursive: true, force: true });
 await cp(source, output, { recursive: true, filter: file => file !== path.join(source, 'styles') && !file.endsWith('.ts') && file !== path.join(source, 'types') });
 await cp(path.join(root, '.build', 'src'), output, { recursive: true, filter: file => file !== path.join(root, '.build', 'src', 'types') });
+await buildIcons(source, output);
 await mkdir(path.join(output, 'assets'), { recursive: true });
 await writeFile(path.join(output, 'assets', 'app.css'), css);
 for (const name of ['README.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'TAILWIND-LICENSE.txt']) {

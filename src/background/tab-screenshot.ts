@@ -7,14 +7,16 @@ export interface ScreenshotSession {
   close(): Promise<void>;
 }
 
-export async function openScreenshotSession(tabId: number, api: typeof chrome.debugger = chrome.debugger): Promise<ScreenshotSession> {
+export async function openScreenshotSession(tabId: number, api: typeof chrome.debugger = chrome.debugger, onSessionEnded?: (reason: string) => void): Promise<ScreenshotSession> {
   const target = { tabId };
   let attached = false;
   let detachReason = '';
+  let closing = false;
   const onDetach = (source: ChromeDebuggee, reason: string) => {
-    if (source.tabId === tabId) {
+    if (!closing && source.tabId === tabId) {
       attached = false;
       detachReason = reason;
+      onSessionEnded?.(reason);
     }
   };
   api.onDetach.addListener(onDetach);
@@ -43,6 +45,7 @@ export async function openScreenshotSession(tabId: number, api: typeof chrome.de
       return new Blob([bytes], { type: 'image/png' });
     },
     async close() {
+      closing = true;
       try {
         if (attached) {
           attached = false;
