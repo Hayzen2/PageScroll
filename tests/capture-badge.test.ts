@@ -4,7 +4,11 @@ import { createCaptureBadge, COMPLETION_BADGE_MS } from '../src/background/captu
 
 function setup() {
   const texts: string[] = [];
-  const badge = createCaptureBadge({ async setBadgeText({ text }) { texts.push(text); } });
+  const badge = createCaptureBadge({
+    async setBadgeText({ text }) {
+      texts.push(text);
+    },
+  });
   return { texts, badge };
 }
 
@@ -46,10 +50,15 @@ test('an old pending badge request cannot schedule a stale timer', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const texts: string[] = [];
   let finishTick!: () => void;
-  const badge = createCaptureBadge({ async setBadgeText({ text }) {
-    texts.push(text);
-    if (text === '✓') await new Promise<void>(resolve => { finishTick = resolve; });
-  } });
+  const badge = createCaptureBadge({
+    async setBadgeText({ text }) {
+      texts.push(text);
+      if (text === '✓')
+        await new Promise<void>(resolve => {
+          finishTick = resolve;
+        });
+    },
+  });
   const old = badge.set('✓');
   await badge.set('…');
   finishTick();

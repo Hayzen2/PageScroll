@@ -2,64 +2,82 @@ import type { CaptureStatus, PopupRequest } from '../types/messages.js';
 import { displayTitle } from '../shared/format.js';
 import { $ } from './elements.js';
 import { errorMessage } from '../shared/dom.js';
-let busy = false, polling = false, version = 0, current: CaptureStatus | null = null, tab: ChromeTab | null = null, timer: ReturnType<typeof setInterval> | undefined;
+let busy = false,
+  polling = false,
+  version = 0,
+  current: CaptureStatus | null = null,
+  tab: ChromeTab | null = null,
+  timer: ReturnType<typeof setInterval> | undefined;
 const send = async (request: PopupRequest) => {
   const r = await chrome.runtime.sendMessage(request);
-  if (!r?.ok)
-    throw new Error(r?.error || 'PageScroll is unavailable. Try reopening the menu.');
+  if (!r?.ok) throw new Error(r?.error || 'PageScroll is unavailable. Try reopening the menu.');
   return r;
 };
+const capturable = () => !!tab?.url && /^(https?:|file:)/.test(tab.url);
+/** Two reserved lines; longer messages clamp, with the full text on hover. */
 function hint(message = '') {
   $('hint').textContent = message;
-  $('hint').hidden = !message;
+  $('hint').title = message;
+}
+function host(url = '') {
+  try {
+    const u = new URL(url);
+    return u.protocol === 'file:' ? decodeURIComponent(u.pathname.split('/').pop() || 'Local file') : u.host;
+  } catch {
+    return url;
+  }
+}
+/** Fill the target slot once the active tab is known; skeleton lines hold its size until then. */
+function showTarget() {
+  const title = capturable() ? displayTitle(tab?.title || host(tab?.url)) : 'This page can’t be captured';
+  $('pageTitle').textContent = title;
+  $('pageTitle').title = title;
+  $('pageHost').textContent = capturable() ? host(tab?.url) : 'Browser and Web Store pages are protected';
+  $('pageHost').title = tab?.url || '';
 }
 function render(s: CaptureStatus) {
   current = s;
-  const running = s.running, finishing = s.phase === 'finishing', stopping = s.stopRequested;
-  const canStart = !!tab?.url && /^(https?:|file:)/.test(tab.url);
+  const running = s.running,
+    finishing = s.phase === 'finishing',
+    stopping = s.stopRequested;
   $('progress').hidden = !running;
+  $('target').hidden = running;
   $('start').hidden = running;
-  $('start').disabled = busy || !canStart;
+  $('start').disabled = busy || !capturable();
+  $('start').setAttribute('aria-busy', String(busy && !running));
   $('library').disabled = busy;
   $('stop').hidden = !running;
   $('stop').disabled = busy || finishing || !!stopping;
   if (running) {
     $('phase').textContent = finishing ? 'Saving capture…' : stopping ? 'Stopping capture…' : 'Capturing page…';
     const percent = Math.max(0, Math.min(100, s.percent || 0));
-    $('bar').style.width = percent + '%';
+    $('bar').style.transform = `scaleX(${percent / 100})`;
     $('bar').parentElement?.setAttribute('aria-valuenow', String(percent));
     $('percent').textContent = percent + '%';
     $('screens').textContent = `${s.screens || 0} ${(s.screens || 0) === 1 ? 'screen' : 'screens'}`;
     $('source').textContent = s.title ? displayTitle(s.title) : '';
-    hint('You can switch tabs while capturing.');
-  }
-  else
-    hint(s.notice || (canStart ? '' : 'Open a regular webpage to capture it.'));
+    $('source').title = $('source').textContent || '';
+    hint('You can switch tabs while PageScroll captures.');
+  } else hint(s.notice || (capturable() ? '' : 'Open a regular website or local file, then try again.'));
 }
 async function refresh() {
-  if (busy || polling)
-    return;
+  if (busy || polling) return;
   polling = true;
   const v = version;
   try {
     const s = await send({ type: 'status' });
     if (v === version && !busy && 'running' in s) render(s);
-  }
-  catch (e) {
-    if (v === version)
-      hint(errorMessage(e));
-  }
-  finally {
+  } catch (e) {
+    if (v === version) hint(errorMessage(e));
+  } finally {
     polling = false;
   }
 }
 async function act(type: PopupRequest['type']) {
-  if (busy)
-    return;
+  if (busy) return;
   busy = true;
   version++;
-  if (current)
-    render(current);
+  if (current) render(current);
   try {
     if (type === 'start' && tab?.id === undefined) throw new Error('No active tab.');
     const s = await send(type === 'start' ? { type, tabId: tab!.id! } : { type });
@@ -69,14 +87,11 @@ async function act(type: PopupRequest['type']) {
     }
     busy = false;
     if ('running' in s) render(s);
-  }
-  catch (e) {
+  } catch (e) {
     busy = false;
-    if (current)
-      render(current);
+    if (current) render(current);
     hint(errorMessage(e));
-  }
-  finally {
+  } finally {
     busy = false;
   }
 }
@@ -86,10 +101,11 @@ $('library').onclick = () => act('library');
 (async () => {
   try {
     [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    showTarget();
     await refresh();
     timer = setInterval(refresh, 350);
-  }
-  catch (e) {
+  } catch (e) {
+    showTarget();
     hint(errorMessage(e));
   }
 })();

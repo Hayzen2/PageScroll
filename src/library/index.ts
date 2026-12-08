@@ -1,121 +1,252 @@
 import type { CaptureSummary } from '../types/capture.js';
-import { listCaptures, deleteCapture, clearCaptures } from '../shared/storage.js';
+import { listCaptures, deleteCapture, deleteCaptures } from '../shared/storage.js';
 import { formatSize as size, displayTitle, searchKey } from '../shared/format.js';
 import { deleteWithConfirmation } from '../shared/delete-action.js';
+import { confirmDialog } from '../shared/confirm-dialog.js';
+import { captureWarning } from '../shared/capture-warning.js';
 import { $ } from './elements.js';
 import { errorMessage } from '../shared/dom.js';
 import { subscribeCaptureSaved } from '../shared/capture-events.js';
-let items: CaptureSummary[] = [], urls: string[] = [], refreshVersion = 0;
+
+let items: CaptureSummary[] = [],
+  loaded = false,
+  refreshVersion = 0,
+  noteTimer: ReturnType<typeof setTimeout> | undefined;
+/** Rendered rows are kept by id, so search and sort reorder nodes instead of reloading thumbnails. */
+const cards = new Map<string, { node: HTMLElement; url: string; key: string }>();
 const date = (n: number) => new Date(n).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string): HTMLElementTagNameMap[K] => {
   const x = document.createElement(tag);
-  if (cls)
-    x.className = cls;
-  if (text != null)
-    x.textContent = text;
+  if (cls) x.className = cls;
+  if (text != null) x.textContent = text;
   return x;
 };
-function note(text = '') {
-  $('status').textContent = text;
-  $('status').hidden = !text;
+const svg = (paths: string, cls = 'icon') => {
+  const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  icon.setAttribute('viewBox', '0 0 24 24');
+  icon.setAttribute('aria-hidden', 'true');
+  icon.setAttribute('class', cls);
+  icon.innerHTML = paths;
+  return icon;
+};
+const TRASH = '<path d="M4 7h16M9 7V4.5h6V7M6.5 7l1 13h9l1-13M10 11v5.5m4-5.5v5.5"/>';
+const ALERT = '<path d="M12 4 2.8 20h18.4z"/><path d="M12 10v4.5M12 17.5v.01"/>';
+function host(url: string) {
+  try {
+    const u = new URL(url);
+    return u.protocol === 'file:' ? 'Local file' : u.host;
+  } catch {
+    return url;
+  }
 }
-function release() {
-  for (const u of urls)
-    URL.revokeObjectURL(u);
-  urls = [];
+/** After a deletion removes the focused control, keep keyboard users in the list's context. */
+function restoreFocus() {
+  if (!$('search').disabled) $('search').focus();
+  else $('emptyTitle').focus();
+}
+/** Transient confirmations clear themselves; the slot keeps its height either way. */
+function note(text = '', sticky = false) {
+  clearTimeout(noteTimer);
+  $('status').textContent = text;
+  $('status').title = text;
+  if (text && !sticky) noteTimer = setTimeout(() => note(), 6000);
+}
+function dropCard(id: string) {
+  const card = cards.get(id);
+  if (!card) return;
+  if (card.url) URL.revokeObjectURL(card.url);
+  card.node.remove();
+  cards.delete(id);
+}
+function buildCard(r: CaptureSummary) {
+  const name = displayTitle(r.title),
+    href = 'editor.html?id=' + encodeURIComponent(r.id);
+  const node = el('article', 'min-w-0 transition-opacity aria-busy:opacity-50 motion-reduce:transition-none');
+  node.setAttribute('aria-label', name);
+  const thumb = el(
+    'a',
+    'block aspect-[16/10] overflow-hidden rounded-[var(--radius-media)] bg-sunken ring-1 ring-line transition-shadow duration-150 hover:ring-2 hover:ring-mark motion-reduce:transition-none',
+  );
+  thumb.href = href;
+  thumb.tabIndex = -1;
+  thumb.setAttribute('aria-hidden', 'true');
+  let url = '';
+  if (r.preview) {
+    const img = el('img', 'size-full object-cover object-top');
+    img.alt = '';
+    img.loading = 'lazy';
+    img.decoding = 'async';
+    img.width = 320;
+    img.height = 200;
+    img.src = url = URL.createObjectURL(r.preview);
+    thumb.append(img);
+  }
+  const body = el('div', 'mt-2.5 flex items-start gap-1');
+  const text = el('div', 'min-w-0 flex-1');
+  const heading = el('h2', 'text-[15px] leading-snug font-semibold');
+  const title = el('a', 'line-clamp-2 wrap-anywhere rounded-sm hover:underline hover:underline-offset-2', name);
+  title.href = href;
+  title.title = name;
+  title.dir = 'auto';
+  heading.append(title);
+  const origin = el('p', 'mt-0.5 truncate text-muted', host(r.url));
+  origin.title = r.url;
+  const meta = el('p', 'mt-1 flex justify-between gap-3 text-muted tabular-nums');
+  const time = el('time', 'truncate', date(r.created));
+  time.dateTime = new Date(r.created).toISOString();
+  const weight = el('span', 'shrink-0', size(r.bytes));
+  weight.title = `${r.screenCount} ${r.screenCount === 1 ? 'screen' : 'screens'}, ${size(r.bytes)} stored`;
+  meta.append(time, weight);
+  text.append(heading, origin, meta);
+  const warning = captureWarning(r.warning);
+  if (warning) {
+    const flag = el('p', 'mt-1.5 flex items-center gap-1.5 text-caution');
+    flag.append(svg(ALERT, 'icon size-4'), el('span', 'truncate', warning));
+    flag.title = warning;
+    text.append(flag);
+  }
+  const del = el('button', 'btn btn-quiet btn-icon -mt-2 -mr-2 text-muted enabled:hover:text-danger');
+  del.type = 'button';
+  del.title = 'Delete capture';
+  del.setAttribute('aria-label', `Delete ${name}`);
+  del.append(svg(TRASH));
+  del.onclick = () =>
+    deleteWithConfirmation({
+      message: `“${name}” will be removed from the library. Downloaded files stay where they are.`,
+      confirmDelete: message =>
+        confirmDialog({ title: 'Delete this capture?', message, confirmLabel: 'Delete capture' }),
+      remove: async () => {
+        await deleteCapture(r.id);
+        await refresh();
+      },
+      onStart: () => {
+        del.disabled = true;
+        node.setAttribute('aria-busy', 'true');
+      },
+      onSuccess: () => {
+        note('Capture deleted.');
+        restoreFocus();
+      },
+      onError: error => {
+        note(errorMessage(error), true);
+        del.disabled = false;
+        node.removeAttribute('aria-busy');
+      },
+    });
+  body.append(text, del);
+  node.append(thumb, body);
+  return { node, url, key: `${r.created}:${r.bytes}:${r.title}:${r.warning || ''}` };
 }
 function render() {
-  release();
-  $('items').replaceChildren();
   const term = searchKey($('search').value.trim());
   const filtered = items.filter(r => searchKey(`${r.title} ${r.url}`).includes(term));
-  const cmp: Record<string, (a: CaptureSummary, b: CaptureSummary) => number> = { new: (a, b) => b.created - a.created, old: (a, b) => a.created - b.created, large: (a, b) => b.bytes - a.bytes, title: (a, b) => displayTitle(a.title).localeCompare(displayTitle(b.title)) };
+  const cmp: Record<string, (a: CaptureSummary, b: CaptureSummary) => number> = {
+    new: (a, b) => b.created - a.created,
+    old: (a, b) => a.created - b.created,
+    large: (a, b) => b.bytes - a.bytes,
+    title: (a, b) => displayTitle(a.title).localeCompare(displayTitle(b.title)),
+  };
   filtered.sort(cmp[$('sort').value]);
-  $('summary').textContent = `${items.length} ${items.length === 1 ? 'capture' : 'captures'} · ${size(items.reduce((a, b) => a + b.bytes, 0))} of screenshots`;
+  const total = items.reduce((a, b) => a + b.bytes, 0);
+  $('summary').textContent = items.length
+    ? `${items.length} ${items.length === 1 ? 'capture' : 'captures'}, ${size(total)}`
+    : 'No captures';
   $('clear').disabled = !items.length;
-  $('empty').hidden = filtered.length > 0;
-  $('empty').querySelector('h2')!.textContent = items.length ? 'No matching captures' : 'No captures yet';
-  $('empty').querySelector('p')!.textContent = items.length ? 'Try a different search.' : 'Your saved screenshots will appear here.';
-  for (const r of filtered) {
-    const name = displayTitle(r.title);
-    const row = el('article', 'grid grid-cols-[80px_minmax(0,1fr)] items-start gap-x-3 gap-y-3 border-b border-line py-5 sm:grid-cols-[132px_minmax(0,1fr)] sm:gap-x-5 lg:grid-cols-[132px_minmax(0,1fr)_auto] lg:items-center');
-    const href = 'editor.html?id=' + encodeURIComponent(r.id);
-    const thumb = el('a', 'relative block h-[76px] w-full overflow-hidden rounded-lg border border-control bg-panel sm:h-[96px] [&>img]:size-full [&>img]:object-cover [&>img]:object-top');
-    thumb.href = href;
-    thumb.setAttribute('aria-label', `Open ${name}`);
-    if (r.preview) {
-      const img = el('img');
-      img.alt = '';
-      img.loading = 'lazy';
-      img.decoding = 'async';
-      img.src = URL.createObjectURL(r.preview);
-      urls.push(img.src);
-      thumb.append(img);
+  $('search').disabled = $('sort').disabled = !items.length && !term;
+  const live = new Set(items.map(r => r.id));
+  for (const id of [...cards.keys()]) if (!live.has(id)) dropCard(id);
+  const nodes = filtered.map(r => {
+    let card = cards.get(r.id);
+    const key = `${r.created}:${r.bytes}:${r.title}:${r.warning || ''}`;
+    if (card?.key !== key) {
+      dropCard(r.id);
+      card = buildCard(r);
+      cards.set(r.id, card);
     }
-    const info = el('div', 'min-w-0');
-    const title = el('a', 'block min-h-11 wrap-anywhere font-sans text-lg leading-relaxed font-semibold hover:text-accent hover:underline underline-offset-4 sm:text-xl', name);
-    title.href = href;
-    title.title = name;
-    title.dir = 'auto';
-    const url = el('div', 'mt-1 truncate text-sm text-muted', r.url);
-    url.title = r.url;
-    const metadata = el('div', 'mt-1 flex flex-wrap gap-x-2 gap-y-1 text-sm text-muted');
-    metadata.append(el('span', '', date(r.created)), el('span', '', `${r.screenCount} ${r.screenCount === 1 ? 'screen' : 'screens'}`));
-    if (r.warning) metadata.append(el('span', 'font-medium text-accent', 'Review capture'));
-    info.append(title, url, metadata);
-    const details = el('div', 'col-span-2 flex flex-wrap items-center justify-between gap-3 lg:col-span-1 lg:justify-end');
-    const stats = el('div', 'text-sm text-muted tabular-nums');
-    stats.append(el('strong', 'block text-base font-semibold text-ink', size(r.bytes)), el('span', '', 'Stored images'));
-    const actions = el('div', 'flex flex-wrap items-center gap-2 max-sm:w-full max-sm:[&>*]:flex-1');
-    const open = el('a', 'control control-primary', 'Open');
-    open.href = href;
-    const del = el('button', 'control control-danger');
-    del.type = 'button';
-    del.setAttribute('aria-label', `Delete ${name}`);
-    del.textContent = 'Delete';
-    del.onclick = () => deleteWithConfirmation({
-      message: `Delete “${name}”? Downloaded files will remain.`,
-      remove: async () => { await deleteCapture(r.id); await refresh(); },
-      onStart: () => { del.disabled = true; },
-      onSuccess: () => note('Capture deleted.'),
-      onError: error => { note(errorMessage(error)); del.disabled = false; },
-    });
-    actions.append(open, del);
-    details.append(stats, actions);
-    row.append(thumb, info, details);
-    $('items').append(row);
-  }
+    return card.node;
+  });
+  $('items').replaceChildren(...nodes);
+  $('items').setAttribute('aria-busy', 'false');
+  $('items').hidden = !nodes.length;
+  $('error').hidden = true;
+  $('empty').hidden = nodes.length > 0;
+  $('emptyTitle').textContent = items.length ? 'No matching captures' : 'No captures yet';
+  $('emptyText').textContent = items.length
+    ? `Nothing matches “${$('search').value.trim()}”. Check the spelling or search by web address.`
+    : 'Open a webpage, select PageScroll in the toolbar, then choose Capture full page.';
+  $('clearSearch').hidden = !items.length;
 }
 async function refresh() {
   const v = ++refreshVersion;
   try {
     const data = await listCaptures();
-    if (v !== refreshVersion)
-      return;
+    if (v !== refreshVersion) return;
     items = data;
+    loaded = true;
     render();
-  }
-  catch (e) {
-    if (v === refreshVersion)
-      note(errorMessage(e));
+  } catch (e) {
+    if (v !== refreshVersion) return;
+    if (loaded) {
+      // Background refetch failed: keep the current content and say so.
+      note(`Couldn’t refresh the library. ${errorMessage(e)}`, true);
+      return;
+    }
+    $('items').hidden = true;
+    $('items').setAttribute('aria-busy', 'false');
+    $('empty').hidden = true;
+    $('error').hidden = false;
+    $('errorText').textContent = errorMessage(e);
+    $('summary').textContent = '';
+    $('retry').disabled = false;
   }
 }
 $('search').addEventListener('input', render);
 $('sort').onchange = render;
-$('clear').onclick = () => deleteWithConfirmation({
-  message: `Delete all ${items.length} saved captures? This cannot be undone. Downloaded files will remain.`,
-  remove: async () => { await clearCaptures(); await refresh(); },
-  onStart: () => { $('clear').disabled = true; },
-  onSuccess: () => note('All captures deleted.'),
-  onError: error => { note(errorMessage(error)); $('clear').disabled = !items.length; },
-});
+$('clearSearch').onclick = () => {
+  $('search').value = '';
+  render();
+  $('search').focus();
+};
+$('retry').onclick = async () => {
+  $('retry').disabled = true;
+  $('retry').setAttribute('aria-busy', 'true');
+  await refresh();
+  $('retry').setAttribute('aria-busy', 'false');
+};
+$('clear').onclick = () => {
+  // The dialog is async and the library can refresh meanwhile: delete only what was confirmed.
+  const ids = items.map(r => r.id);
+  return deleteWithConfirmation({
+    message: `All ${ids.length} saved ${ids.length === 1 ? 'capture' : 'captures'} will be removed from this browser. This can’t be undone. Downloaded files stay where they are.`,
+    confirmDelete: message => confirmDialog({ title: 'Delete all captures?', message, confirmLabel: 'Delete all' }),
+    remove: async () => {
+      await deleteCaptures(ids);
+      await refresh();
+    },
+    onStart: () => {
+      $('clear').disabled = true;
+      $('items').setAttribute('aria-busy', 'true');
+    },
+    onSuccess: () => {
+      note('All captures deleted.');
+      restoreFocus();
+    },
+    onError: error => {
+      note(errorMessage(error), true);
+      $('clear').disabled = !items.length;
+      $('items').setAttribute('aria-busy', 'false');
+    },
+  });
+};
 window.addEventListener('focus', refresh);
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden)
-    refresh();
+  if (!document.hidden) refresh();
 });
 const unsubscribe = subscribeCaptureSaved(refresh);
-window.addEventListener('pagehide', () => { release(); unsubscribe(); });
+window.addEventListener('pagehide', () => {
+  for (const id of [...cards.keys()]) dropCard(id);
+  unsubscribe();
+});
 if (new URLSearchParams(location.search).get('deleted') === '1') {
   note('Capture deleted.');
   history.replaceState(null, '', 'library.html');

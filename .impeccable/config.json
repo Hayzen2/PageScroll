@@ -1,0 +1,17 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "flat-type-hierarchy",
+        "value": "*",
+        "files": [
+          "src/editor.html"
+        ],
+        "createdAt": "2026-12-08T05:51:56.111Z",
+        "reason": "Claude decided: dense editor/inspector UI; the screenshot canvas is the focal content, hierarchy is carried by weight, placement and the ink header bar rather than size steps"
+      }
+    ]
+  }
+}

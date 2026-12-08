@@ -10,70 +10,109 @@ import { clamp, displayTitle } from '../shared/format.js';
 import { createExportWorker, requestFile } from './worker-client.js';
 import { buildPreview } from './preview.js';
 import { deleteWithConfirmation } from '../shared/delete-action.js';
+import { confirmDialog } from '../shared/confirm-dialog.js';
 import { $ } from './elements.js';
 import { errorMessage } from '../shared/dom.js';
 const params = new URLSearchParams(location.search);
-const controls = ['cropMode', 'reset', 'png', 'pdf', 'x', 'y', 'w', 'h', 'delete', 'zoom', 'layout', 'qualityOptions'] as const;
+const controls = [
+  'cropMode',
+  'reset',
+  'png',
+  'pdf',
+  'x',
+  'y',
+  'w',
+  'h',
+  'delete',
+  'zoom',
+  'layout',
+  'qualityOptions',
+] as const;
 type Point = { x: number; y: number };
-interface Drag { start: Point; cx: number; cy: number; previous: Rect }
-let docRects: Rect[] = [], pageSource: PageSource = "", marking = false;
+interface Drag {
+  start: Point;
+  cx: number;
+  cy: number;
+  previous: Rect;
+}
+let docRects: Rect[] = [],
+  pageSource: PageSource = '',
+  marking = false;
 let activeRegionLayout: RegionLayout = 'document';
-const regionCache: Record<RegionLayout, { rects: Rect[]; source: PageSource }> = { document: { rects: [], source: '' }, content: { rects: [], source: '' } };
-let edgeWorker: ExportWorker | null = null, edgeTimer: ReturnType<typeof setTimeout> | undefined;
-let record: CaptureRecord | null | undefined, tiles: Tile[] = [], W = 0, H = 0;
-let area: Rect, mode = false, drag: Drag | null = null, busy = false, autoFrame = 0;
+const regionCache: Record<RegionLayout, { rects: Rect[]; source: PageSource }> = {
+  document: { rects: [], source: '' },
+  content: { rects: [], source: '' },
+};
+let edgeWorker: ExportWorker | null = null,
+  edgeTimer: ReturnType<typeof setTimeout> | undefined;
+let record: CaptureRecord | null | undefined,
+  tiles: Tile[] = [],
+  W = 0,
+  H = 0;
+let area: Rect,
+  mode = false,
+  drag: Drag | null = null,
+  busy = false,
+  autoFrame = 0;
 function status(text: string, error = false) {
   setStatusText($('status'), text);
-  $('status').classList.toggle('text-accent', error);
+  $('status').classList.toggle('text-danger', error);
 }
 function enable() {
-  for (const id of controls)
-    $(id).disabled = busy || !record;
+  for (const id of controls) $(id).disabled = busy || !record;
   for (const id of ['findPages', 'markPage'] as const)
     $(id).disabled = busy || !record || (id === 'findPages' && !!edgeWorker);
-  for (const id of ['undoPage', 'clearPages'] as const)
-    $(id).disabled = busy || !record || !docRects.length;
+  for (const id of ['undoPage', 'clearPages'] as const) $(id).disabled = busy || !record || !docRects.length;
   updatePageStatus();
   updateSelected();
 }
 function getPlan(a: Rect, layout: Layout): PagePlan[] {
-  return isRegionLayout(layout) ? documentPlan(layout === activeRegionLayout ? docRects : regionCache[layout].rects, a) : pdfPlan(a.w, a.h, layout).map(p => ({ ...p, x: a.x, y: a.y + p.start, w: a.w }));
+  return isRegionLayout(layout)
+    ? documentPlan(layout === activeRegionLayout ? docRects : regionCache[layout].rects, a)
+    : pdfPlan(a.w, a.h, layout).map(p => ({ ...p, x: a.x, y: a.y + p.start, w: a.w }));
 }
 function cropSet(x: number, y: number, w: number, h: number) {
   x = clamp(Math.round(x), 0, W - 1);
   y = clamp(Math.round(y), 0, H - 1);
   area = { x, y, w: clamp(Math.round(w), 1, W - x), h: clamp(Math.round(h), 1, H - y) };
-  for (const k of ['x', 'y', 'w', 'h'] as const)
-    $(k).value = String(area[k]);
+  for (const k of ['x', 'y', 'w', 'h'] as const) $(k).value = String(area[k]);
   const s = $('selection');
-  s.style.left = 100 * x / W + '%';
-  s.style.top = 100 * y / H + '%';
-  s.style.width = 100 * area.w / W + '%';
-  s.style.height = 100 * area.h / H + '%';
+  s.style.left = (100 * x) / W + '%';
+  s.style.top = (100 * y) / H + '%';
+  s.style.width = (100 * area.w) / W + '%';
+  s.style.height = (100 * area.h) / H + '%';
   s.hidden = !mode && x === 0 && y === 0 && area.w === W && area.h === H;
+  $('selectionSize').textContent = `${area.w.toLocaleString()} × ${area.h.toLocaleString()}`;
   const p = getPlan(area, $('layout').value as Layout);
-  setStatusText($('estimate'), `${p.length ? `${p.length} PDF page${p.length === 1 ? '' : 's'} · ` : ''}${area.w.toLocaleString()} × ${area.h.toLocaleString()} px`);
+  setStatusText(
+    $('estimate'),
+    `${p.length ? `${p.length} PDF page${p.length === 1 ? '' : 's'} · ` : ''}${area.w.toLocaleString()} × ${area.h.toLocaleString()} px`,
+  );
   updatePageStatus();
   if (drag) {
     sizeController.invalidateWhileDragging();
     updateSelected();
-  }
-  else
-    scheduleSizes();
+  } else scheduleSizes();
 }
 function setMode(on: boolean) {
   mode = on;
   $('preview').classList.toggle('cursor-crosshair', on || marking);
   $('preview').classList.toggle('touch-none', on || marking);
   $('cropMode').setAttribute('aria-pressed', String(on));
-  $('cropMode').textContent = on ? 'Done cropping' : 'Crop';
   cropSet(area.x, area.y, area.w, area.h);
   status(on ? 'Drag over the screenshot to choose a crop.' : 'Ready to download.');
 }
+/** Errors a reload can't fix (bad link, deleted capture) hide "Try again". */
+let retryable = true;
 async function init() {
+  retryable = !params.has('error');
   if (params.has('error'))
-    throw new Error(params.get('error') + '\n\nTry again on an ordinary website. Chrome internal pages and the Web Store restrict script injection.');
+    throw new Error(
+      params.get('error') +
+        '\n\nTry again on an ordinary website. Chrome internal pages and the Web Store restrict script injection.',
+    );
   record = await getCapture(params.get('id'));
+  retryable = !!record;
   if (!record)
     throw new Error('Capture not found. It may have been deleted. Click the extension icon to make a new capture.');
   $('title').textContent = displayTitle(record.title);
@@ -83,39 +122,41 @@ async function init() {
   document.title = displayTitle(record.title) + ' — PageScroll';
   const notice = captureWarning(record.warning);
   if (notice) {
-    $('warning').textContent = notice;
+    $('warningText').textContent = notice;
     $('warning').hidden = false;
   }
   let partialPages;
-  ({ tiles, W, H, docRects, partialPages } = await buildPreview(record, $('tiles')));
+  ({ tiles, W, H, docRects, partialPages } = await buildPreview(record, $('tiles'), (done, total) =>
+    status(`Preparing preview · ${done} of ${total} ${total === 1 ? 'screen' : 'screens'}`),
+  ));
   if (docRects.length) {
     pageSource = partialPages ? 'Partial' : 'Detected';
     $('layout').value = 'document';
-  }
-  else if ((record.kind || '').includes('Google Docs') || /docs\.google\.com\/document/.test(record.url || ''))
+  } else if ((record.kind || '').includes('Google Docs') || /docs\.google\.com\/document/.test(record.url || ''))
     $('layout').value = 'document';
   updatePageTools();
   $('preview').style.aspectRatio = `${W} / ${H}`;
   applyZoom();
-  setStatusText($('dimensions'), `${W.toLocaleString()} × ${H.toLocaleString()} px · ${tiles.length} screen${tiles.length === 1 ? '' : 's'} · ${record.kind || 'Web page'}`);
-  $('message').hidden = true;
+  setStatusText(
+    $('dimensions'),
+    `${W.toLocaleString()} × ${H.toLocaleString()} px · ${tiles.length} screen${tiles.length === 1 ? '' : 's'} · ${record.kind || 'Web page'}`,
+  );
+  $('loading').hidden = true;
   $('preview').hidden = false;
   cropSet(0, 0, W, H);
   enable();
   status('Ready to crop or download.');
-  if ($('layout').value === 'document' && !docRects.length)
-    findPages();
+  if ($('layout').value === 'document' && !docRects.length) findPages();
 }
 function applyZoom() {
-  if (!W)
-    return;
-  const z = $('zoom').value, preview = $('preview');
+  if (!W) return;
+  const z = $('zoom').value,
+    preview = $('preview');
   if (z === 'fit') {
     preview.style.width = '100%';
     preview.style.maxWidth = W + 'px';
-  }
-  else {
-    preview.style.width = Math.round(W * Number(z) / (window.devicePixelRatio || 1)) + 'px';
+  } else {
+    preview.style.width = Math.round((W * Number(z)) / (window.devicePixelRatio || 1)) + 'px';
     preview.style.maxWidth = 'none';
   }
 }
@@ -123,33 +164,42 @@ $('zoom').onchange = applyZoom;
 window.addEventListener('resize', applyZoom);
 function point(cx: number, cy: number) {
   const r = $('preview').getBoundingClientRect();
-  return { x: clamp(Math.round((cx - r.left) * W / r.width), 0, W), y: clamp(Math.round((cy - r.top) * H / r.height), 0, H) };
+  return {
+    x: clamp(Math.round(((cx - r.left) * W) / r.width), 0, W),
+    y: clamp(Math.round(((cy - r.top) * H) / r.height), 0, H),
+  };
 }
 function dragRect() {
-  const p = point(drag!.cx, drag!.cy), a = drag!.start;
-  return { x: Math.min(a.x, p.x), y: Math.min(a.y, p.y), w: Math.max(1, Math.abs(a.x - p.x)), h: Math.max(1, Math.abs(a.y - p.y)) };
+  const p = point(drag!.cx, drag!.cy),
+    a = drag!.start;
+  return {
+    x: Math.min(a.x, p.x),
+    y: Math.min(a.y, p.y),
+    w: Math.max(1, Math.abs(a.x - p.x)),
+    h: Math.max(1, Math.abs(a.y - p.y)),
+  };
 }
 function updateDrag() {
-  if (!drag)
-    return;
+  if (!drag) return;
   const r = dragRect();
   if (marking) {
     const el = $('selection');
-    Object.assign(el.style, { left: 100 * r.x / W + '%', top: 100 * r.y / H + '%', width: 100 * r.w / W + '%', height: 100 * r.h / H + '%' });
+    Object.assign(el.style, {
+      left: (100 * r.x) / W + '%',
+      top: (100 * r.y) / H + '%',
+      width: (100 * r.w) / W + '%',
+      height: (100 * r.h) / H + '%',
+    });
+    $('selectionSize').textContent = `${r.w.toLocaleString()} × ${r.h.toLocaleString()}`;
     el.hidden = false;
-  }
-  else
-    cropSet(r.x, r.y, r.w, r.h);
+  } else cropSet(r.x, r.y, r.w, r.h);
 }
 function autoScroll() {
-  if (!drag)
-    return;
+  if (!drag) return;
   const r = $('workspace').getBoundingClientRect();
   let dy = 0;
-  if (drag.cy < r.top + 50)
-    dy = -Math.min(50, r.top + 50 - drag.cy);
-  if (drag.cy > r.bottom - 50)
-    dy = Math.min(50, drag.cy - r.bottom + 50);
+  if (drag.cy < r.top + 50) dy = -Math.min(50, r.top + 50 - drag.cy);
+  if (drag.cy > r.bottom - 50) dy = Math.min(50, drag.cy - r.bottom + 50);
   if (dy) {
     $('workspace').scrollTop += dy;
     updateDrag();
@@ -157,8 +207,7 @@ function autoScroll() {
   autoFrame = requestAnimationFrame(autoScroll);
 }
 $('preview').addEventListener('pointerdown', e => {
-  if ((!mode && !marking) || busy || e.button !== 0)
-    return;
+  if ((!mode && !marking) || busy || e.button !== 0) return;
   e.preventDefault();
   drag = { start: point(e.clientX, e.clientY), cx: e.clientX, cy: e.clientY, previous: { ...area } };
   $('preview').setPointerCapture(e.pointerId);
@@ -172,8 +221,7 @@ $('preview').addEventListener('pointermove', e => {
   }
 });
 function finishDrag(e: PointerEvent) {
-  if (!drag)
-    return;
+  if (!drag) return;
   const d = drag;
   drag.cx = e.clientX;
   drag.cy = e.clientY;
@@ -185,8 +233,7 @@ function finishDrag(e: PointerEvent) {
     if (e.type !== 'pointercancel' && r.w >= 20 && r.h >= 20) {
       if (docRects.some(p => r.y < p.y + p.h && r.y + r.h > p.y)) {
         status('Pages must not overlap vertically. Remove or clear existing pages first.', true);
-      }
-      else {
+      } else {
         docRects.push(r);
         docRects.sort((a, b) => a.y - b.y);
         pageSource = 'Manual';
@@ -196,12 +243,15 @@ function finishDrag(e: PointerEvent) {
     pagesChanged();
     return;
   }
-  if (e.type === 'pointercancel' || (Math.abs(e.clientX - pointToScreen(d.start).x) < 3 && Math.abs(e.clientY - pointToScreen(d.start).y) < 3))
+  if (
+    e.type === 'pointercancel' ||
+    (Math.abs(e.clientX - pointToScreen(d.start).x) < 3 && Math.abs(e.clientY - pointToScreen(d.start).y) < 3)
+  )
     cropSet(d.previous.x, d.previous.y, d.previous.w, d.previous.h);
 }
 function pointToScreen(p: Point) {
   const r = $('preview').getBoundingClientRect();
-  return { x: r.left + p.x / W * r.width, y: r.top + p.y / H * r.height };
+  return { x: r.left + (p.x / W) * r.width, y: r.top + (p.y / H) * r.height };
 }
 $('preview').addEventListener('pointerup', e => {
   finishDrag(e);
@@ -224,8 +274,7 @@ for (const k of ['x', 'y', 'w', 'h'] as const)
   $(k).addEventListener('change', () => {
     const v = { ...area };
     const val = Number($(k).value);
-    if (Number.isFinite(val) && $(k).value !== '')
-      v[k] = val;
+    if (Number.isFinite(val) && $(k).value !== '') v[k] = val;
     cropSet(v.x, v.y, v.w, v.h);
   });
 function updatePageTools() {
@@ -235,9 +284,15 @@ function updatePageTools() {
   $('pageOutlines').replaceChildren();
   for (const [i, p] of docRects.entries()) {
     const el = document.createElement('div');
-    el.className = 'absolute pointer-events-none outline outline-dashed outline-1 outline-accent before:content-[attr(data-page)] before:absolute before:top-0 before:left-0 before:bg-accent before:px-1.5 before:text-white before:text-sm';
+    el.className =
+      'absolute pointer-events-none outline-2 outline-dashed -outline-offset-1 outline-guide before:content-[attr(data-page)] before:absolute before:top-0 before:left-0 before:min-w-6 before:bg-guide before:px-1.5 before:text-center before:text-sm before:font-semibold before:text-on-guide before:tabular-nums';
     el.dataset.page = String(i + 1);
-    Object.assign(el.style, { left: 100 * p.x / W + '%', top: 100 * p.y / H + '%', width: 100 * p.w / W + '%', height: 100 * p.h / H + '%' });
+    Object.assign(el.style, {
+      left: (100 * p.x) / W + '%',
+      top: (100 * p.y) / H + '%',
+      width: (100 * p.w) / W + '%',
+      height: (100 * p.h) / H + '%',
+    });
     $('pageOutlines').append(el);
   }
   updatePageStatus();
@@ -245,14 +300,27 @@ function updatePageTools() {
   $('clearPages').disabled = !docRects.length || busy;
 }
 function getDocumentState() {
-  return documentPageState({ detecting: !!edgeWorker, count: docRects.length, overlap: area ? getPlan(area, activeRegionLayout).length : docRects.length, source: pageSource, content: activeRegionLayout === 'content' });
+  return documentPageState({
+    detecting: !!edgeWorker,
+    count: docRects.length,
+    overlap: area ? getPlan(area, activeRegionLayout).length : docRects.length,
+    source: pageSource,
+    content: activeRegionLayout === 'content',
+  });
 }
 function updatePageStatus() {
   const doc = isRegionLayout($('layout').value);
   const state = getDocumentState();
-  setStatusText($('pageInfo'), doc ? (marking ? `${docRects.length} ${docRects.length === 1 ? 'page' : 'pages'} · Drag to add` : state.message) : '');
-  $('markPage').textContent = marking ? 'Done' : 'Add page';
-  $('findPages').title = activeRegionLayout === 'content' ? 'Find separate images or content blocks' : 'Find original paper boundaries';
+  setStatusText(
+    $('pageInfo'),
+    doc
+      ? marking
+        ? `${docRects.length} ${docRects.length === 1 ? 'page' : 'pages'} · Drag to add`
+        : state.message
+      : '',
+  );
+  $('findPages').title =
+    activeRegionLayout === 'content' ? 'Find separate images or content blocks' : 'Find original paper boundaries';
 }
 function stopEdges() {
   clearTimeout(edgeTimer);
@@ -261,19 +329,20 @@ function stopEdges() {
     edgeWorker = null;
   }
   $('findPages').disabled = busy || !record;
-  $('findPages').textContent = 'Auto-detect';
-  $('findPages').title = activeRegionLayout === 'content' ? 'Find separate images or content blocks' : 'Find original paper boundaries';
+  $('findPages').setAttribute('aria-busy', 'false');
+  $('findPages').title =
+    activeRegionLayout === 'content' ? 'Find separate images or content blocks' : 'Find original paper boundaries';
   updatePageStatus();
 }
 function setMarking(on: boolean) {
   const canceledDetection = on && !!edgeWorker;
   if (on) {
     stopEdges();
-    if (mode)
-      setMode(false);
+    if (mode) setMode(false);
   }
   marking = on;
-  if (!on && !mode && area && area.x === 0 && area.y === 0 && area.w === W && area.h === H) $('selection').hidden = true;
+  if (!on && !mode && area && area.x === 0 && area.y === 0 && area.w === W && area.h === H)
+    $('selection').hidden = true;
   $('preview').classList.toggle('cursor-crosshair', on || mode);
   $('preview').classList.toggle('touch-none', on || mode);
   $('markPage').setAttribute('aria-pressed', String(on));
@@ -292,10 +361,14 @@ function findPages() {
   setMarking(false);
   stopEdges();
   let worker: ExportWorker;
-  try { worker = edgeWorker = createExportWorker(); }
-  catch { pagesChanged(); return; }
+  try {
+    worker = edgeWorker = createExportWorker();
+  } catch {
+    pagesChanged();
+    return;
+  }
   $('findPages').disabled = true;
-  $('findPages').textContent = 'Finding…';
+  $('findPages').setAttribute('aria-busy', 'true');
   updatePageStatus();
   sizeController.invalidate();
   scheduleSizes();
@@ -307,7 +380,15 @@ function findPages() {
       pageSource = 'Suggested';
     }
     pagesChanged();
-    status(rects.length ? 'Review the page outlines.' : docRects.length ? 'Existing page outlines kept.' : activeRegionLayout === 'content' ? 'No distinct content found. Crop or add manually.' : 'No page edges found.');
+    status(
+      rects.length
+        ? 'Review the page outlines.'
+        : docRects.length
+          ? 'Existing page outlines kept.'
+          : activeRegionLayout === 'content'
+            ? 'No distinct content found. Crop or add manually.'
+            : 'No page edges found.',
+    );
   };
   edgeTimer = setTimeout(() => finish(), 60000);
   worker.onmessage = ({ data: m }) => {
@@ -318,8 +399,15 @@ function findPages() {
     else if (m.type === 'error') finish();
   };
   worker.onerror = () => finish();
-  try { worker.postMessage(activeRegionLayout === 'content' ? { type: 'content', tiles, W, area: { ...area } } : { type: 'edges', tiles, W, H }); }
-  catch { finish(); }
+  try {
+    worker.postMessage(
+      activeRegionLayout === 'content'
+        ? { type: 'content', tiles, W, area: { ...area } }
+        : { type: 'edges', tiles, W, H },
+    );
+  } catch {
+    finish();
+  }
 }
 $('useA4').onclick = () => {
   $('layout').value = 'a4';
@@ -375,11 +463,23 @@ function cancelSizes() {
   sizeController.cancel();
 }
 $('qualityOptions').addEventListener('change', updateSelected);
+// Characters that are invalid in file names, including control characters (matched on purpose).
+// eslint-disable-next-line no-control-regex
+const UNSAFE_FILENAME = /[<>:"/\\|?*\x00-\x1f]/g;
 function filename(ext: string) {
-  return (displayTitle(record?.title).replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').replace(/[. ]+$/, '').trim().slice(0, 100) || 'page-capture') + '.' + ext;
+  return (
+    (displayTitle(record?.title)
+      .replace(UNSAFE_FILENAME, '_')
+      .replace(/[. ]+$/, '')
+      .trim()
+      .slice(0, 100) || 'page-capture') +
+    '.' +
+    ext
+  );
 }
 function download(blob: Blob, ext: string) {
-  const url = URL.createObjectURL(blob), a = document.createElement('a');
+  const url = URL.createObjectURL(blob),
+    a = document.createElement('a');
   a.href = url;
   a.download = filename(ext);
   document.body.append(a);
@@ -388,8 +488,7 @@ function download(blob: Blob, ext: string) {
   setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
 async function exportFile(type: 'png' | 'pdf') {
-  if (busy || !record || drag)
-    return;
+  if (busy || !record || drag) return;
   setMarking(false);
   const recalculate = sizeController.pending;
   const resumeEdges = !!edgeWorker;
@@ -397,22 +496,25 @@ async function exportFile(type: 'png' | 'pdf') {
   busy = true;
   enable();
   const a = { ...area };
-  const layout = $('layout').value as Layout, quality = selectedQuality();
+  const layout = $('layout').value as Layout,
+    quality = selectedQuality();
   stopEdges();
   try {
     if (type === 'png') {
       status('Preparing PNG…');
       download(await requestFile({ type: 'png', tiles, W, area: a }), 'png');
-    }
-    else {
-      download(await requestFile({ type: 'pdf', tiles, W, plan: validPlan(a, layout), quality }, m => status(`Preparing PDF page ${m.page} of ${m.pages}…`)), 'pdf');
+    } else {
+      download(
+        await requestFile({ type: 'pdf', tiles, W, plan: validPlan(a, layout), quality }, m =>
+          status(`Preparing PDF page ${m.page} of ${m.pages}…`),
+        ),
+        'pdf',
+      );
     }
     status(`${type.toUpperCase()} download requested.`);
-  }
-  catch (e) {
+  } catch (e) {
     status(errorMessage(e), true);
-  }
-  finally {
+  } finally {
     busy = false;
     enable();
     if (resumeEdges && isRegionLayout($('layout').value)) findPages();
@@ -424,11 +526,16 @@ $('pdf').onclick = () => exportFile('pdf');
 $('delete').onclick = async () => {
   if (!record || busy || drag) return;
   const id = record.id;
-  const recalculate = sizeController.pending;
+  // Captured when deletion starts (the dialog is async), so a failure can restore both.
+  let recalculate = false,
+    resumeEdges = false;
   await deleteWithConfirmation({
-    message: 'Delete this saved capture? Downloaded PDF and PNG files will remain.',
+    message: 'It will be removed from the library. Downloaded PDF and PNG files stay where they are.',
+    confirmDelete: message => confirmDialog({ title: 'Delete this capture?', message, confirmLabel: 'Delete capture' }),
     remove: () => deleteCapture(id),
     onStart: () => {
+      recalculate = sizeController.pending;
+      resumeEdges = !!edgeWorker;
       busy = true;
       enable();
       cancelSizes();
@@ -445,14 +552,22 @@ $('delete').onclick = async () => {
     onError: error => {
       busy = false;
       enable();
-      if (recalculate) scheduleSizes(true);
+      if (resumeEdges && isRegionLayout($('layout').value)) findPages();
+      else if (recalculate) scheduleSizes(true);
       status(errorMessage(error), true);
     },
   });
 };
+$('retry').onclick = () => location.reload();
 init().catch(e => {
   $('title').textContent = 'Capture unavailable';
-  $('message').textContent = errorMessage(e);
+  $('meta').textContent = '';
+  $('loading').hidden = true;
+  $('preview').hidden = true;
+  $('message').hidden = false;
+  $('messageText').textContent = errorMessage(e);
+  $('retry').hidden = !retryable;
+  setStatusText($('dimensions'), '—');
   record = null;
   enable();
   status('Could not open capture.', true);

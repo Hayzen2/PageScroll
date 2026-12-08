@@ -12,8 +12,19 @@ PageScroll's original project code is offered under the MIT License (see [LICENS
 
 Tailwind CSS is a development dependency used to compile the extension's stylesheet. The generated stylesheet includes Tailwind CSS material. Retain the original Tailwind license text in both the source and distributed extension.
 
+## Be Vietnam Pro
+
+- Component: Be Vietnam Pro typeface, weights 400, 500 and 600 (WOFF2 via `@fontsource/be-vietnam-pro` 5.3.1)
+- Copyright: 2021 The Be Vietnam Pro Project Authors
+- License: SIL Open Font License, Version 1.1
+- Project: https://github.com/bettergui/BeVietnamPro
+- Full license text: `BE-VIETNAM-PRO-LICENSE.txt` in the built extension (copied from the npm package)
+
+The font files are bundled in the extension under `assets/fonts/` and loaded locally. They are not sold separately and are not modified.
+
 ## Development-only tooling
 
+- Playwright (`@playwright/test` 1.65.2) — Apache-2.0; https://playwright.dev (browser tests only)
 - sharp 0.34.1 — Apache-2.0; https://sharp.pixelplumbing.com (build-time SVG rasterization; native dependencies remain development-only)
 - TypeScript 5.8.3 — Apache-2.0; https://github.com/microsoft/TypeScript
 - Node.js type definitions (`@types/node` 25.1.0) — MIT; https://github.com/DefinitelyTyped/DefinitelyTyped

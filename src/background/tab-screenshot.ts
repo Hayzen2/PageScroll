@@ -7,7 +7,11 @@ export interface ScreenshotSession {
   close(): Promise<void>;
 }
 
-export async function openScreenshotSession(tabId: number, api: typeof chrome.debugger = chrome.debugger, onSessionEnded?: (reason: string) => void): Promise<ScreenshotSession> {
+export async function openScreenshotSession(
+  tabId: number,
+  api: typeof chrome.debugger = chrome.debugger,
+  onSessionEnded?: (reason: string) => void,
+): Promise<ScreenshotSession> {
   const target = { tabId };
   let attached = false;
   let detachReason = '';
@@ -32,16 +36,25 @@ export async function openScreenshotSession(tabId: number, api: typeof chrome.de
     async screenshot() {
       if (!attached) throw new Error('Chrome ended the capture session.');
       const result = await api.sendCommand(target, 'Page.captureScreenshot', {
-        format: 'png', fromSurface: true, captureBeyondViewport: false,
+        format: 'png',
+        fromSurface: true,
+        captureBeyondViewport: false,
       });
       if (!attached) throw new Error('Chrome ended the capture session.');
-      if (!result || typeof result !== 'object' || !('data' in result) || typeof result.data !== 'string' || !result.data) {
+      if (
+        !result ||
+        typeof result !== 'object' ||
+        !('data' in result) ||
+        typeof result.data !== 'string' ||
+        !result.data
+      ) {
         throw new Error('Chrome returned an empty screenshot.');
       }
       // Decode locally; no fetch or remote URL is involved.
       const bytes = Uint8Array.from(atob(result.data), c => c.charCodeAt(0));
       const signature = [137, 80, 78, 71, 13, 10, 26, 10];
-      if (!signature.every((byte, i) => bytes[i] === byte)) throw new Error('Chrome returned an invalid PNG screenshot.');
+      if (!signature.every((byte, i) => bytes[i] === byte))
+        throw new Error('Chrome returned an invalid PNG screenshot.');
       return new Blob([bytes], { type: 'image/png' });
     },
     async close() {

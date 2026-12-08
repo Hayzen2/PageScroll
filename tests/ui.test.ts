@@ -18,9 +18,12 @@ test('Vietnamese titles and search preserve accented characters and normalize eq
 test('cancelled deletion never modifies storage or changes views', async () => {
   const called: unknown[] = [];
   const result = await deleteWithConfirmation({
-    message: 'Delete?', confirmDelete: () => false,
-    remove: () => called.push('remove'), onStart: () => called.push('start'),
-    onSuccess: () => called.push('success'), onError: () => called.push('error'),
+    message: 'Delete?',
+    confirmDelete: () => false,
+    remove: () => called.push('remove'),
+    onStart: () => called.push('start'),
+    onSuccess: () => called.push('success'),
+    onError: () => called.push('error'),
   });
   assert.equal(result, false);
   assert.deepEqual(called, []);
@@ -29,11 +32,18 @@ test('cancelled deletion never modifies storage or changes views', async () => {
 test('confirmed deletion only reports success after storage completes', async () => {
   const called: unknown[] = [];
   let resolve!: () => void;
-  const pending = new Promise<void>(r => { resolve = r; });
+  const pending = new Promise<void>(r => {
+    resolve = r;
+  });
   const result = deleteWithConfirmation({
-    message: 'Delete?', confirmDelete: () => true,
-    remove: () => { called.push('remove'); return pending; },
-    onStart: () => called.push('start'), onSuccess: () => called.push('success'),
+    message: 'Delete?',
+    confirmDelete: () => true,
+    remove: () => {
+      called.push('remove');
+      return pending;
+    },
+    onStart: () => called.push('start'),
+    onSuccess: () => called.push('success'),
   });
   assert.deepEqual(called, ['start', 'remove']);
   resolve();
@@ -45,8 +55,13 @@ test('storage deletion failure recovers without reporting success', async () => 
   const called: unknown[] = [];
   const failure = new Error('Storage failed');
   const result = await deleteWithConfirmation({
-    message: 'Delete?', confirmDelete: () => true, remove: async () => { throw failure; },
-    onError: error => called.push(error), onSuccess: () => called.push('success'),
+    message: 'Delete?',
+    confirmDelete: () => true,
+    remove: async () => {
+      throw failure;
+    },
+    onError: error => called.push(error),
+    onSuccess: () => called.push('success'),
   });
   assert.equal(result, false);
   assert.deepEqual(called, [failure]);
@@ -68,14 +83,38 @@ test('all views have responsive viewport metadata, consistent version, and uniqu
 test('editor deletion is in the header and library actions remain visible at narrow widths', async () => {
   const html = await source('editor.html');
   const header = html.match(/<header\b[\s\S]*?<\/header>/)![0];
-  assert.match(header, /control-danger[^>]*id="delete"/);
+  assert.match(header, /<button[^>]*\btext-(chrome-)?danger\b[^>]*id="delete"/);
   assert.match(html, /flex-col lg:flex-row/);
   const editor = await source('editor/index.ts');
   assert.match(editor, /location\.replace\('library\.html\?deleted=1'\)/);
   const library = await source('library/index.ts');
-  assert.match(library, /'control control-primary', 'Open'/);
-  assert.match(library, /del\.textContent = 'Delete'/);
+  assert.match(library, /title\.href = href/);
+  assert.match(library, /del\.setAttribute\('aria-label', `Delete \$\{name\}`\)/);
   assert.doesNotMatch(library, /max-sm:hidden/);
   const css = await source('styles/tailwind.css');
-  assert.match(css, /\.control\s*\{\s*@apply[^;]*min-h-11/);
+  assert.match(css, /\.btn\s*\{\s*@apply[^;]*\bh-10\b[^;]*pointer-coarse:h-11/);
+});
+
+test('destructive actions confirm in an accessible modal dialog', async () => {
+  for (const file of ['library/index.ts', 'editor/index.ts']) {
+    assert.match(await source(file), /confirmDelete: message => confirmDialog\(/, file);
+  }
+  const dialog = await source('shared/confirm-dialog.ts');
+  assert.match(dialog, /showModal\(\)/);
+  assert.match(dialog, /cancel\.autofocus = true/);
+  assert.match(dialog, /aria-labelledby/);
+});
+
+test('promise-based confirmation is awaited before deleting', async () => {
+  const called: unknown[] = [];
+  const result = await deleteWithConfirmation({
+    message: 'Delete?',
+    confirmDelete: async () => {
+      called.push('asked');
+      return false;
+    },
+    remove: () => called.push('remove'),
+  });
+  assert.equal(result, false);
+  assert.deepEqual(called, ['asked']);
 });

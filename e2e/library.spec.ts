@@ -1,0 +1,212 @@
+import type { Page } from '@playwright/test';
+import { test, expect, seed, sample, cls, expectNoHorizontalOverflow } from './fixtures.js';
+
+const cards = (page: Page) => page.locator('#items > article');
+
+test.describe('slow storage', () => {
+  test.use({ harness: { dbDelay: 1200 } });
+  test('shows skeletons, never the empty state, while loading; then content without shifting', async ({
+    page,
+    open,
+  }) => {
+    await open('library.html');
+    await seed(page, sample);
+    await page.reload();
+    await expect(page.locator('#items')).toHaveAttribute('aria-busy', 'true');
+    await expect(page.locator('#items .skeleton').first()).toBeVisible();
+    await expect(page.locator('#empty')).toBeHidden();
+    const toolbar = await page.locator('#search').boundingBox();
+    await expect(cards(page)).toHaveCount(3);
+    await expect(page.locator('#items')).toHaveAttribute('aria-busy', 'false');
+    expect(await page.locator('#search').boundingBox()).toEqual(toolbar);
+    const layout = await cls(page);
+    expect(layout.score, JSON.stringify(layout.shifts)).toBeLessThanOrEqual(0.01);
+  });
+
+  test('empty library shows guidance only after loading finishes', async ({ page, open }) => {
+    await open('library.html');
+    await expect(page.locator('#empty')).toBeHidden();
+    await expect(page.getByRole('heading', { name: 'No captures yet' })).toBeVisible();
+    await expect(page.locator('#summary')).toHaveText('No captures');
+    await expect(page.getByRole('button', { name: 'Delete all' })).toBeDisabled();
+    await expect(page.locator('#search')).toBeDisabled();
+  });
+});
+
+test.describe('storage failure', () => {
+  test.use({ harness: { dbFailures: 1 } });
+  test('shows an error with a working retry', async ({ page, open }) => {
+    await open('library.html');
+    await expect(page.getByRole('heading', { name: 'The library couldn’t be opened' })).toBeVisible();
+    await expect(page.locator('#errorText')).toHaveText('Simulated storage failure.');
+    await expect(page.locator('#empty')).toBeHidden();
+    await page.getByRole('button', { name: 'Try again' }).click();
+    await expect(page.getByRole('heading', { name: 'No captures yet' })).toBeVisible();
+    await expect(page.locator('#error')).toBeHidden();
+  });
+});
+
+test.describe('with captures', () => {
+  test.beforeEach(async ({ page, open }) => {
+    await open('library.html');
+    await seed(page, sample);
+    await page.reload();
+    await expect(cards(page)).toHaveCount(3);
+  });
+
+  test('lists captures newest first with titles, addresses and warnings', async ({ page }) => {
+    await expect(page.locator('#summary')).toHaveText(/^3 captures, /);
+    await expect(cards(page).locator('h2')).toHaveText([
+      'Release notes',
+      'Đề MoMo 2026 - Google Tài liệu',
+      sample[0].title,
+    ]);
+    await expect(cards(page).first()).toContainText('example.org');
+    await expect(cards(page).first()).toContainText('Partial capture saved.');
+    await expect(cards(page).first().locator('img')).toHaveJSProperty('complete', true);
+  });
+
+  test('search matches accents and addresses; no-match state clears', async ({ page }) => {
+    await page.getByRole('searchbox', { name: 'Search captures' }).fill('TÀI LIỆU');
+    await expect(cards(page)).toHaveCount(1);
+    await page.getByRole('searchbox', { name: 'Search captures' }).fill('example.org');
+    await expect(cards(page).locator('h2')).toHaveText(['Release notes']);
+    await page.getByRole('searchbox', { name: 'Search captures' }).fill('nothing like this');
+    await expect(page.getByRole('heading', { name: 'No matching captures' })).toBeVisible();
+    await page.getByRole('button', { name: 'Clear search' }).click();
+    await expect(cards(page)).toHaveCount(3);
+    await expect(page.getByRole('searchbox')).toBeFocused();
+  });
+
+  test('sorting reorders without reloading thumbnails', async ({ page }) => {
+    const src = await cards(page).first().locator('img').getAttribute('src');
+    await page.getByRole('combobox', { name: 'Sort captures' }).selectOption('old');
+    await expect(cards(page).locator('h2').first()).toHaveText(sample[0].title);
+    await page.getByRole('combobox', { name: 'Sort captures' }).selectOption('title');
+    await expect(cards(page).locator('h2').last()).toHaveText('Release notes');
+    await page.getByRole('combobox', { name: 'Sort captures' }).selectOption('new');
+    expect(await cards(page).first().locator('img').getAttribute('src')).toBe(src);
+  });
+
+  test('delete asks in a modal dialog; cancel and Escape keep the capture', async ({ page }) => {
+    const del = page.getByRole('button', { name: 'Delete Release notes' });
+    await del.click();
+    const dialog = page.getByRole('dialog', { name: 'Delete this capture?' });
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(dialog).toBeHidden();
+    await expect(cards(page)).toHaveCount(3);
+    await expect(del).toBeFocused();
+    await del.click();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(cards(page)).toHaveCount(3);
+    await del.click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Delete capture' }).click();
+    await expect(cards(page)).toHaveCount(2);
+    await expect(page.getByRole('status').first()).toHaveText('Capture deleted.');
+    await page.reload();
+    await expect(cards(page)).toHaveCount(2);
+  });
+
+  test('delete all clears the library after confirmation', async ({ page }) => {
+    await page.getByRole('button', { name: 'Delete all' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Delete all captures?' });
+    await expect(dialog).toContainText('All 3 saved captures');
+    await dialog.getByRole('button', { name: 'Delete all' }).click();
+    await expect(page.getByRole('heading', { name: 'No captures yet' })).toBeVisible();
+    await expect(page.getByRole('status').first()).toHaveText('All captures deleted.');
+  });
+
+  test('a capture saved elsewhere appears without a reload, keeping existing content', async ({ page }) => {
+    await seed(page, [
+      { id: 'd', title: 'Freshly saved', url: 'https://example.net/', created: Date.UTC(2026, 11, 8), screens: 1 },
+    ]);
+    await page.evaluate(() => {
+      const c = new BroadcastChannel('pagescroll-capture-events');
+      c.postMessage('saved');
+      c.close();
+    });
+    await expect(cards(page).locator('h2').first()).toHaveText('Freshly saved');
+    await expect(cards(page)).toHaveCount(4);
+  });
+
+  test('keyboard: skip link, search, sort, then capture links in order', async ({ page }) => {
+    await page.keyboard.press('Tab');
+    await expect(page.getByRole('link', { name: 'Skip to captures' })).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(page.getByRole('link', { name: 'PageScroll' })).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(page.getByRole('searchbox')).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(page.getByRole('combobox', { name: 'Sort captures' })).toBeFocused();
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Tab');
+    await expect(page.getByRole('link', { name: 'Release notes' })).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(page.getByRole('button', { name: 'Delete Release notes' })).toBeFocused();
+  });
+
+  test('skip link moves focus to the captures', async ({ page }) => {
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Enter');
+    await expect(page.locator('#items')).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(page.getByRole('link', { name: 'Release notes' })).toBeFocused();
+  });
+});
+
+test('delete all spares a capture saved while the dialog was open', async ({ page, open }) => {
+  await open('library.html');
+  await seed(page, sample);
+  await page.reload();
+  await expect(cards(page)).toHaveCount(3);
+  await page.getByRole('button', { name: 'Delete all' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Delete all captures?' });
+  await expect(dialog).toContainText('All 3 saved captures');
+  // A background capture finishes while the person is reading the dialog.
+  await seed(page, [
+    { id: 'late', title: 'Saved meanwhile', url: 'https://example.net/', created: Date.now(), screens: 1 },
+  ]);
+  await page.evaluate(() => {
+    const c = new BroadcastChannel('pagescroll-capture-events');
+    c.postMessage('saved');
+    c.close();
+  });
+  await dialog.getByRole('button', { name: 'Delete all' }).click();
+  await expect(cards(page).locator('h2')).toHaveText(['Saved meanwhile']);
+});
+
+test('deleting the last capture moves focus to the empty state', async ({ page, open }) => {
+  await open('library.html');
+  await seed(page, [sample[2]]);
+  await page.reload();
+  await page.getByRole('button', { name: 'Delete Release notes' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Delete capture' }).click();
+  await expect(page.getByRole('heading', { name: 'No captures yet' })).toBeFocused();
+});
+
+test('very long titles and addresses stay inside their cards', async ({ page, open }) => {
+  const long = 'A'.repeat(30) + ' ' + 'Ultra-long-unbroken-title-segment-'.repeat(8);
+  await open('library.html');
+  await seed(page, [
+    {
+      id: 'long',
+      title: long,
+      url: 'https://sub.' + 'very-long-domain-name-'.repeat(6) + 'example.com/' + 'path/'.repeat(30),
+      created: Date.now(),
+      screens: 1,
+    },
+  ]);
+  await page.reload();
+  await expect(cards(page)).toHaveCount(1);
+  await expectNoHorizontalOverflow(page);
+  const card = await cards(page).boundingBox();
+  const title = await cards(page).locator('h2 a').boundingBox();
+  expect(title!.x + title!.width).toBeLessThanOrEqual(card!.x + card!.width + 1);
+  const lines = await cards(page)
+    .locator('h2 a')
+    .evaluate(el => Math.round(el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight)));
+  expect(lines).toBeLessThanOrEqual(2);
+});

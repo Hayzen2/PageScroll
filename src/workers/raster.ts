@@ -1,6 +1,16 @@
 import type { Tile } from '../types/capture.js';
-export async function raster(tiles: Tile[], W: number, x: number, y: number, w: number, h: number, scale = 1, { readback = false } = {}) {
-  const width = Math.max(1, Math.round(w * scale)), height = Math.max(1, Math.round(h * scale));
+export async function raster(
+  tiles: Tile[],
+  W: number,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  scale = 1,
+  { readback = false } = {},
+) {
+  const width = Math.max(1, Math.round(w * scale)),
+    height = Math.max(1, Math.round(h * scale));
   if (width > 32767 || height > 32767 || width * height > 80000000)
     throw new Error('This image is too large for one canvas. Choose a smaller crop or multipage PDF.');
   const c = new OffscreenCanvas(width, height);
@@ -9,17 +19,27 @@ export async function raster(tiles: Tile[], W: number, x: number, y: number, w: 
   if (!ctx) throw new Error('Canvas context unavailable.');
   ctx.fillStyle = '#fff';
   ctx.fillRect(0, 0, c.width, c.height);
-  const dx = c.width / w, dy = c.height / h;
+  const dy = c.height / h;
   for (const t of tiles) {
-    const a = Math.max(y, t.start), b = Math.min(y + h, t.end);
-    if (b <= a)
-      continue;
+    const a = Math.max(y, t.start),
+      b = Math.min(y + h, t.end);
+    if (b <= a) continue;
     const bmp = await createImageBitmap(t.blob);
     try {
-      const ratioX = t.sw / W, ratioY = t.sh / (t.end - t.start);
-      ctx.drawImage(bmp, t.sx + x * ratioX, t.sy + (a - t.start) * ratioY, w * ratioX, (b - a) * ratioY, 0, Math.round((a - y) * dy), c.width, Math.round((b - y) * dy) - Math.round((a - y) * dy));
-    }
-    finally {
+      const ratioX = t.sw / W,
+        ratioY = t.sh / (t.end - t.start);
+      ctx.drawImage(
+        bmp,
+        t.sx + x * ratioX,
+        t.sy + (a - t.start) * ratioY,
+        w * ratioX,
+        (b - a) * ratioY,
+        0,
+        Math.round((a - y) * dy),
+        c.width,
+        Math.round((b - y) * dy) - Math.round((a - y) * dy),
+      );
+    } finally {
       bmp.close();
     }
   }

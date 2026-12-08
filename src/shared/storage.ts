@@ -18,12 +18,12 @@ async function dbRequest<T>(mode: IDBTransactionMode, operation: (store: IDBObje
       tx.oncomplete = () => resolve(req.result);
       tx.onabort = tx.onerror = () => reject(tx.error || req?.error || new Error('Storage failed'));
     });
-  }
-  finally {
+  } finally {
     db.close();
   }
 }
-export const getCapture = (id: string | null) => id === null ? Promise.resolve(undefined) : dbRequest<CaptureRecord | undefined>('readonly', s => s.get(id));
+export const getCapture = (id: string | null) =>
+  id === null ? Promise.resolve(undefined) : dbRequest<CaptureRecord | undefined>('readonly', s => s.get(id));
 export const saveCapture = (record: CaptureRecord) => dbRequest('readwrite', s => s.put(record));
 export const deleteCapture = (id: string) => dbRequest('readwrite', s => s.delete(id));
 // Read only metadata and a reference to the first frame. No image decoding here.
@@ -31,21 +31,50 @@ export async function listCaptures(): Promise<CaptureSummary[]> {
   const db = await openDB();
   try {
     return await new Promise((resolve, reject) => {
-      const items: CaptureSummary[] = [], tx = db.transaction('captures', 'readonly'), req = tx.objectStore('captures').openCursor();
+      const items: CaptureSummary[] = [],
+        tx = db.transaction('captures', 'readonly'),
+        req = tx.objectStore('captures').openCursor();
       req.onsuccess = () => {
         const c = req.result;
-        if (!c)
-          return;
-        const r = c.value as CaptureRecord, frames = r.frames || [];
-        items.push({ id: r.id, title: r.title || 'Untitled capture', url: r.url || '', created: r.created, width: r.width, height: r.height, kind: r.kind, warning: r.warning, screenCount: frames.length, bytes: frames.reduce((n, f) => n + (f.blob?.size || 0), 0), preview: frames[0]?.blob || null });
+        if (!c) return;
+        const r = c.value as CaptureRecord,
+          frames = r.frames || [];
+        items.push({
+          id: r.id,
+          title: r.title || 'Untitled capture',
+          url: r.url || '',
+          created: r.created,
+          width: r.width,
+          height: r.height,
+          kind: r.kind,
+          warning: r.warning,
+          screenCount: frames.length,
+          bytes: frames.reduce((n, f) => n + (f.blob?.size || 0), 0),
+          preview: frames[0]?.blob || null,
+        });
         c.continue();
       };
       tx.oncomplete = () => resolve(items);
       tx.onabort = tx.onerror = () => reject(tx.error || req.error || new Error('Could not read library'));
     });
-  }
-  finally {
+  } finally {
     db.close();
   }
 }
-export const clearCaptures = () => dbRequest('readwrite', s => s.clear());
+/** Delete exactly these captures in one transaction. Callers pass the ids the
+ * person confirmed, so a capture saved while a dialog was open is never removed. */
+export async function deleteCaptures(ids: readonly string[]): Promise<void> {
+  if (!ids.length) return;
+  const db = await openDB();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction('captures', 'readwrite');
+      const store = tx.objectStore('captures');
+      for (const id of ids) store.delete(id);
+      tx.oncomplete = () => resolve();
+      tx.onabort = tx.onerror = () => reject(tx.error || new Error('Storage failed'));
+    });
+  } finally {
+    db.close();
+  }
+}

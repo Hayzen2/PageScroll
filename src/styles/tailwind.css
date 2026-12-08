@@ -1,49 +1,258 @@
-@import "tailwindcss";
+@import 'tailwindcss';
 
+/*
+ * Be Vietnam Pro (SIL OFL 1.1), bundled with the extension: no font is fetched
+ * from the network. Drawn for Vietnamese, so stacked diacritics in page titles
+ * stay clear. Files are copied from @fontsource/be-vietnam-pro at build time and
+ * the Latin 400/600 files are preloaded by each page, so text is laid out once
+ * in the final face (font-display: block on a local file costs no visible delay).
+ */
+@font-face {
+  font-family: 'Be Vietnam Pro';
+  font-style: normal;
+  font-weight: 400;
+  font-display: block;
+  src: url('fonts/be-vietnam-pro-vietnamese-400-normal.woff2') format('woff2');
+  unicode-range:
+    U+0102-0103, U+0110-0111, U+0128-0129, U+0168-0169, U+01A0-01A1, U+01AF-01B0, U+0300-0301, U+0303-0304, U+0308-0309,
+    U+0323, U+0329, U+1EA0-1EF9, U+20AB;
+}
+@font-face {
+  font-family: 'Be Vietnam Pro';
+  font-style: normal;
+  font-weight: 400;
+  font-display: block;
+  src: url('fonts/be-vietnam-pro-latin-ext-400-normal.woff2') format('woff2');
+  unicode-range:
+    U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F,
+    U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: 'Be Vietnam Pro';
+  font-style: normal;
+  font-weight: 400;
+  font-display: block;
+  src: url('fonts/be-vietnam-pro-latin-400-normal.woff2') format('woff2');
+  unicode-range:
+    U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC,
+    U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: 'Be Vietnam Pro';
+  font-style: normal;
+  font-weight: 500;
+  font-display: block;
+  src: url('fonts/be-vietnam-pro-vietnamese-500-normal.woff2') format('woff2');
+  unicode-range:
+    U+0102-0103, U+0110-0111, U+0128-0129, U+0168-0169, U+01A0-01A1, U+01AF-01B0, U+0300-0301, U+0303-0304, U+0308-0309,
+    U+0323, U+0329, U+1EA0-1EF9, U+20AB;
+}
+@font-face {
+  font-family: 'Be Vietnam Pro';
+  font-style: normal;
+  font-weight: 500;
+  font-display: block;
+  src: url('fonts/be-vietnam-pro-latin-ext-500-normal.woff2') format('woff2');
+  unicode-range:
+    U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F,
+    U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: 'Be Vietnam Pro';
+  font-style: normal;
+  font-weight: 500;
+  font-display: block;
+  src: url('fonts/be-vietnam-pro-latin-500-normal.woff2') format('woff2');
+  unicode-range:
+    U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC,
+    U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: 'Be Vietnam Pro';
+  font-style: normal;
+  font-weight: 600;
+  font-display: block;
+  src: url('fonts/be-vietnam-pro-vietnamese-600-normal.woff2') format('woff2');
+  unicode-range:
+    U+0102-0103, U+0110-0111, U+0128-0129, U+0168-0169, U+01A0-01A1, U+01AF-01B0, U+0300-0301, U+0303-0304, U+0308-0309,
+    U+0323, U+0329, U+1EA0-1EF9, U+20AB;
+}
+@font-face {
+  font-family: 'Be Vietnam Pro';
+  font-style: normal;
+  font-weight: 600;
+  font-display: block;
+  src: url('fonts/be-vietnam-pro-latin-ext-600-normal.woff2') format('woff2');
+  unicode-range:
+    U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F,
+    U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: 'Be Vietnam Pro';
+  font-style: normal;
+  font-weight: 600;
+  font-display: block;
+  src: url('fonts/be-vietnam-pro-latin-600-normal.woff2') format('woff2');
+  unicode-range:
+    U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC,
+    U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+/*
+ * PageScroll design tokens: a prepress palette.
+ * PageScroll turns web pages into print-ready PDFs, so colour follows the print
+ * shop: rich blue-black ink on a cool plate-grey bench, process magenta for
+ * whatever the person is acting on (primary action, crop marks, chosen option),
+ * and non-photo blue for guides (detected page outlines) that never print.
+ * Vermilion is reserved for deletion and always comes with an icon or label.
+ * Flat colour only. Dark values follow the system in CSS, so there is no theme flash.
+ */
 @theme {
-  --color-paper: #faf9f5;
-  --color-panel: #f0ede5;
-  --color-field: #fffefa;
-  --color-workspace: #eae8e2;
-  --color-selected: #f3e7dd;
-  --color-ink: #302e2a;
-  --color-muted: #625d54;
-  --color-line: #dcd7ce;
-  --color-control: #92897c;
-  --color-accent: #9d4c35;
-  --color-accent-dark: #793b29;
-  --color-danger: #9b302d;
-  --color-danger-soft: #f9ece9;
-  /* Serif only for static headings. User-supplied titles use the system UI
-     family, with explicit Vietnamese-capable fallbacks and no letter spacing. */
-  --font-serif: Georgia, 'Times New Roman', serif;
-  --font-sans: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Arial, sans-serif;
+  --color-bench: #e6e9f0; /* plate grey: app background, canvas around screenshots */
+  --color-surface: #ffffff; /* panels, fields, dialogs */
+  --color-sunken: #dde1ea; /* skeletons, thumbnail wells, hover fill */
+  --color-ink: #191c2b; /* rich black: primary text */
+  --color-muted: #545a70; /* secondary text, 6.8:1 on surface */
+  --color-line: #d3d8e3; /* hairline dividers */
+  --color-edge: #80879d; /* control borders, 3.6:1 on surface */
+  --color-mark: #b8125e; /* process magenta: actions, crop selection */
+  --color-mark-strong: #960c4b;
+  --color-mark-soft: #fce8f1;
+  --color-on-mark: #ffffff;
+  --color-guide: #0e6fb0; /* non-photo blue: page guides */
+  --color-on-guide: #ffffff;
+  --color-danger: #c2410c; /* vermilion: deletion */
+  --color-danger-soft: #fff0e8;
+  --color-caution: #7a4f00;
+  --color-caution-soft: #fff6d6;
+  --color-scrim: rgb(25 28 43 / 0.5);
+  --color-chrome: #191c2b; /* ink header bar: app chrome, apart from captured pages */
+  --color-chrome-hover: #2a2e40;
+  --color-chrome-line: #3a3f55;
+  --color-on-chrome: #f3f4f8;
+  --color-on-chrome-muted: #a9afc4;
+  --color-chrome-danger: #ff9a73;
+
+  --font-sans:
+    'Be Vietnam Pro', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Roboto, Arial, sans-serif;
+
+  --radius-control: 6px;
+  --radius-media: 4px;
+  --animate-pulse-soft: pulse-soft 1.6s ease-in-out infinite;
+
+  @keyframes pulse-soft {
+    0%,
+    100% {
+      opacity: 1;
+    }
+    50% {
+      opacity: 0.55;
+    }
+  }
 }
 
 @layer base {
-  :root { color-scheme: light; }
-  :focus-visible { @apply outline-2 outline-offset-2 outline-accent; }
-  [hidden]:not([hidden='until-found']) { display: none !important; }
+  :root {
+    color-scheme: light dark;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --color-bench: #11131b;
+      --color-surface: #1a1d29;
+      --color-sunken: #252938;
+      --color-ink: #e9ebf3;
+      --color-muted: #a2a8bc;
+      --color-line: #2c3142;
+      --color-edge: #6e7590;
+      --color-mark: #ff6aa9;
+      --color-mark-strong: #ff8fbe;
+      --color-mark-soft: #3b1427;
+      --color-on-mark: #2b0616;
+      --color-guide: #5db7f2;
+      --color-on-guide: #06233a;
+      --color-danger: #ff8f66;
+      --color-danger-soft: #3a1d14;
+      --color-caution: #f4c653;
+      --color-caution-soft: #2a2414;
+      --color-scrim: rgb(0 0 0 / 0.6);
+      --color-chrome: #0b0d13;
+      --color-chrome-hover: #1f2230;
+      --color-chrome-line: #2c3142;
+    }
+  }
+  html {
+    scrollbar-gutter: stable;
+  }
+  :focus-visible {
+    @apply outline-2 outline-offset-2 outline-mark;
+  }
+  [hidden]:not([hidden='until-found']) {
+    display: none !important;
+  }
+  ::selection {
+    background: var(--color-mark-soft);
+  }
 }
 
-/* Shared Tailwind component recipes: 44px minimum interactive targets. */
 @layer components {
-  .control {
-    @apply inline-flex min-h-11 max-w-full cursor-pointer items-center justify-center gap-2 rounded-lg border border-control bg-field px-3.5 py-2 text-base leading-snug font-semibold text-ink transition-colors hover:border-muted hover:bg-panel disabled:cursor-not-allowed disabled:opacity-50 aria-pressed:border-accent aria-pressed:bg-selected aria-pressed:text-accent motion-reduce:transition-none;
+  /* Buttons. One height per context; label width never changes on state. */
+  .btn {
+    @apply inline-flex h-10 max-w-full min-w-0 cursor-pointer items-center justify-center gap-2 rounded-[var(--radius-control)] border border-transparent px-3.5 text-sm leading-none font-semibold whitespace-nowrap select-none transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-45 pointer-coarse:h-11 motion-reduce:transition-none;
   }
-  .control-primary {
-    @apply border-accent bg-accent text-white hover:border-accent-dark hover:bg-accent-dark;
+  .btn-primary {
+    @apply bg-mark text-on-mark enabled:hover:bg-mark-strong;
   }
-  .control-danger {
-    @apply border-danger bg-field text-danger hover:border-danger hover:bg-danger-soft;
+  .btn-secondary {
+    @apply border-edge bg-surface text-ink enabled:hover:bg-sunken;
   }
-  .menu-button {
-    @apply flex min-h-14 w-full cursor-pointer items-center gap-3 rounded-lg border border-control bg-field px-3.5 py-3 text-left text-base leading-snug hover:border-muted hover:bg-panel disabled:cursor-not-allowed disabled:opacity-50;
+  .btn-quiet {
+    @apply text-ink enabled:hover:bg-sunken;
   }
-  .menu-button-primary {
-    @apply border-accent bg-accent text-white hover:border-accent-dark hover:bg-accent-dark;
+  .btn-danger {
+    @apply border-edge bg-surface text-danger enabled:hover:border-danger enabled:hover:bg-danger-soft;
   }
-  .menu-button-danger {
-    @apply border-danger text-danger hover:border-danger hover:bg-danger-soft;
+  .btn-danger-solid {
+    @apply bg-danger text-surface enabled:hover:opacity-90;
+  }
+  .btn-chrome {
+    @apply text-on-chrome enabled:hover:bg-chrome-hover;
+  }
+  /* Ink header bar. Focus rings switch to white: magenta on ink is under 3:1. */
+  .chrome {
+    @apply bg-chrome text-on-chrome;
+  }
+  .chrome :focus-visible {
+    @apply outline-on-chrome;
+  }
+  .chrome .skeleton {
+    @apply bg-chrome-line;
+  }
+  .btn-icon {
+    @apply w-10 px-0 pointer-coarse:w-11;
+  }
+  .btn[aria-pressed='true'] {
+    @apply border-mark bg-mark-soft text-mark;
+  }
+
+  /* Fields share the button height so toolbars align on one baseline. */
+  .field {
+    @apply h-10 w-full min-w-0 rounded-[var(--radius-control)] border border-edge bg-surface px-3 text-sm text-ink placeholder:text-muted disabled:cursor-not-allowed disabled:opacity-45 pointer-coarse:h-11;
+  }
+  select.field {
+    @apply cursor-pointer pr-8;
+  }
+
+  .icon {
+    @apply size-[18px] shrink-0 fill-none stroke-current stroke-[1.75] [stroke-linecap:round] [stroke-linejoin:round];
+  }
+  .skeleton {
+    @apply rounded-[var(--radius-media)] bg-sunken motion-safe:animate-pulse-soft;
+  }
+  .section-title {
+    @apply text-sm font-semibold text-ink;
+  }
+  /* A single-line status slot. Height is reserved; long text truncates with a title tooltip. */
+  .slot {
+    @apply block h-5 truncate text-sm leading-5;
   }
 }

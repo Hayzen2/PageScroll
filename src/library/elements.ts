@@ -1,12 +1,17 @@
 import { byId } from '../shared/dom.js';
 interface Elements {
   summary: HTMLParagraphElement;
-  source: HTMLParagraphElement;
   search: HTMLInputElement;
   sort: HTMLSelectElement;
   clear: HTMLButtonElement;
-  status: HTMLParagraphElement;
+  status: HTMLOutputElement;
   items: HTMLElement;
-  empty: HTMLDivElement;
+  empty: HTMLElement;
+  emptyTitle: HTMLHeadingElement;
+  emptyText: HTMLParagraphElement;
+  clearSearch: HTMLButtonElement;
+  error: HTMLElement;
+  errorText: HTMLParagraphElement;
+  retry: HTMLButtonElement;
 }
 export const $ = <K extends keyof Elements>(id: K): Elements[K] => byId<Elements[K]>(id);

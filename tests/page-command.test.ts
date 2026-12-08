@@ -7,13 +7,32 @@ import { pageCommand } from '../src/background/page-command.js';
 // Run the emitted function in a fresh context with minimal page globals.
 test('serialized capture command measures, scrolls and restores without module dependencies', async () => {
   const root = { clientWidth: 900, clientHeight: 600, scrollWidth: 900, scrollHeight: 2400 };
-  const window = { scrollY: 180, scrollX: 0, scrollTo(options: { top: number; left: number }) { this.scrollY = options.top; this.scrollX = options.left; } };
+  const window = {
+    scrollY: 180,
+    scrollX: 0,
+    scrollTo(options: { top: number; left: number }) {
+      this.scrollY = options.top;
+      this.scrollX = options.left;
+    },
+  };
   const style = { textContent: '', remove() {} };
   const document = {
-    documentElement: root, scrollingElement: root, body: { querySelectorAll: () => [] },
-    querySelectorAll: () => [], createElement: () => style, head: { append() {} },
+    documentElement: root,
+    scrollingElement: root,
+    body: { querySelectorAll: () => [] },
+    querySelectorAll: () => [],
+    createElement: () => style,
+    head: { append() {} },
   };
-  const context = { window, document, location: { hostname: 'example.test', pathname: '/' }, innerWidth: 900, innerHeight: 600, setTimeout: (fn: () => void, delay: number) => delay < 30000 ? setTimeout(fn, 0) : 0, clearTimeout };
+  const context = {
+    window,
+    document,
+    location: { hostname: 'example.test', pathname: '/' },
+    innerWidth: 900,
+    innerHeight: 600,
+    setTimeout: (fn: () => void, delay: number) => (delay < 30000 ? setTimeout(fn, 0) : 0),
+    clearTimeout,
+  };
   const injected: typeof pageCommand = runInNewContext(`(${pageCommand.toString()})`, context);
   const initial = await injected('init', 'test');
   assert.notEqual(initial, true);

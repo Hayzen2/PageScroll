@@ -40,12 +40,15 @@ If you already have a built extension, load the extracted folder containing `man
 
 Built with strict TypeScript (compiled to native JavaScript ES modules), HTML, Tailwind CSS 4, and Chrome Manifest V3. IndexedDB handles storage; Canvas and Web Workers handle image processing and exports. No backend or runtime npm dependencies are required.
 
-| Command | Description |
-| --- | --- |
-| `npm run build` | Build the extension into `dist/` |
-| `npm run typecheck` | Check TypeScript without emitting files |
-| `npm test` | Compile and run automated tests |
-| `npm run check` | Build, validate extension files, and run tests |
+| Command             | Description                                                            |
+| ------------------- | ---------------------------------------------------------------------- |
+| `npm run build`     | Build the extension into `dist/`                                       |
+| `npm run typecheck` | Check TypeScript without emitting files                                |
+| `npm test`          | Compile and run automated tests                                        |
+| `npm run lint`      | Lint with ESLint                                                       |
+| `npm run format`    | Format with Prettier (`format:check` to verify only)                   |
+| `npm run check`     | Lint, check formatting, build, validate extension files, and run tests |
+| `npm run test:e2e`  | Build, then run the Playwright browser tests                           |
 
 ```text
 src/
@@ -60,6 +63,19 @@ src/
 scripts/          # Build and validation
 tests/           # Automated tests
 ```
+
+### Browser tests
+
+The Playwright suite in `e2e/` checks the popup, library and editor in Chromium at desktop (1280px) and mobile (375px) sizes, plus a responsive sweep from 320px to 1920px. It covers loading, empty, error and retry states, slow storage, layout shifts (via `PerformanceObserver`), horizontal overflow, dialogs, keyboard order, long content, downloads and dark mode. The extension pages are served from `dist/` with a small `chrome.*` stand-in, and captures are real PNG frames written to IndexedDB. One smoke test loads the actual unpacked build from `dist/`.
+
+```bash
+npx playwright install chromium   # once
+npm run test:e2e                  # build, then run all browser tests
+npx playwright test --project=desktop e2e/library.spec.ts   # one file, one size
+npx playwright show-report        # open the last HTML report
+```
+
+Failures keep a screenshot and a trace in `test-results/`. Review screenshots for every page and width are written to `e2e-screens/`.
 
 Edit `src/`, rebuild, then reload the extension in Chrome. Do not edit `dist/` directly. TypeScript sources use `.js` import specifiers because Chrome runs the emitted ES modules. The local Chrome API declarations cover only APIs used by PageScroll. The single icon source is `src/icons/pagescroll.svg`; the build generates the PNG sizes required by Chrome using sharp (development only).
 

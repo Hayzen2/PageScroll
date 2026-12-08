@@ -3,11 +3,7 @@
   "name": "PageScroll Capture",
   "version": "1.0.0",
   "description": "Capture, organize, crop and export full-page screenshots in a local library.",
-  "permissions": [
-    "activeTab",
-    "scripting",
-    "debugger"
-  ],
+  "permissions": ["activeTab", "scripting", "debugger"],
   "background": {
     "service_worker": "background/index.js",
     "type": "module"

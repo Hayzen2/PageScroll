@@ -5,3 +5,13 @@ dist/
 
 .build/
 *.zip
+
+.gemini/
+.devin/
+.agent/
+.agents/
+
+# Playwright
+test-results/
+playwright-report/
+e2e-screens/

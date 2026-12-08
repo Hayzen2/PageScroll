@@ -5,20 +5,34 @@
   "type": "module",
   "description": "Local-first Chrome extension for scrolling screenshots and PDF export",
   "scripts": {
-    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.tools.json --noEmit",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.tools.json --noEmit && tsc -p tsconfig.e2e.json",
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
     "build": "npm run clean && tsc -p tsconfig.json --noEmit && tsc -p tsconfig.tools.json && node .build/scripts/build.js",
     "test": "npm run clean && tsc -p tsconfig.tools.json && node --test .build/tests/*.test.js",
-    "check": "npm run build && node .build/scripts/check.js && node --test .build/tests/*.test.js",
+    "test:e2e": "npm run build && playwright test",
+    "test:e2e:ui": "npm run build && playwright test --ui",
+    "check": "npm run lint && npm run format:check && npm run build && node .build/scripts/check.js && node --test .build/tests/*.test.js",
     "clean": "node -e \"require('node:fs').rmSync('.build', { recursive: true, force: true })\""
   },
   "engines": {
     "node": ">=20"
   },
   "devDependencies": {
+    "@eslint/js": "9.39.5",
+    "@fontsource/be-vietnam-pro": "5.3.1",
+    "@playwright/test": "1.65.2",
+    "@types/node": "25.1.0",
+    "eslint": "9.39.5",
+    "eslint-config-prettier": "10.1.9",
+    "globals": "17.15.0",
+    "prettier": "3.10.2",
+    "sharp": "0.34.1",
     "tailwindcss": "4.1.10",
     "typescript": "5.8.3",
-    "@types/node": "25.1.0",
-    "sharp": "0.34.1"
+    "typescript-eslint": "8.75.0"
   },
   "license": "MIT"
 }

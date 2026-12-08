@@ -10,66 +10,104 @@ import { documentPlan } from '../src/shared/pagination.js';
 // Chromium, with deterministic RGBA rows and fake compressed JPEG payloads.
 // Real browser codecs and rendering are intentionally outside this unit test.
 const firstContexts: CanvasRenderingContext2DSettings[] = [];
-interface TestContext { fillRect(): void; drawImage(): void; getContextAttributes(): CanvasRenderingContext2DSettings; getImageData(x: number, y: number, w: number, h: number): { data: Uint8ClampedArray } }
+interface TestContext {
+  fillRect(): void;
+  drawImage(): void;
+  getContextAttributes(): CanvasRenderingContext2DSettings;
+  getImageData(x: number, y: number, w: number, h: number): { data: Uint8ClampedArray };
+}
 class TestCanvas {
   ctx?: TestContext;
-  constructor(public width: number, public height: number) {}
-  getContext(_type: string, options?: CanvasRenderingContext2DSettings){
+  constructor(
+    public width: number,
+    public height: number,
+  ) {}
+  getContext(_type: string, options?: CanvasRenderingContext2DSettings) {
     if (!this.ctx) {
-      const attributes = {...options};
+      const attributes = { ...options };
       firstContexts.push(attributes);
       this.ctx = {
-        fillRect(){}, drawImage(){}, getContextAttributes:()=>attributes,
-        getImageData(_x: number,y: number,w: number,h: number){
-          assert.equal(attributes.willReadFrequently,true,'readback must be opted in on the first context request');
-          const data=new Uint8ClampedArray(w*h*4);
-          for(let i=0;i<data.length;i+=4){data[i]=11;data[i+1]=(y+Math.floor(i/4/w))%256;data[i+2]=79;data[i+3]=255;}
-          return {data};
+        fillRect() {},
+        drawImage() {},
+        getContextAttributes: () => attributes,
+        getImageData(_x: number, y: number, w: number, h: number) {
+          assert.equal(attributes.willReadFrequently, true, 'readback must be opted in on the first context request');
+          const data = new Uint8ClampedArray(w * h * 4);
+          for (let i = 0; i < data.length; i += 4) {
+            data[i] = 11;
+            data[i + 1] = (y + Math.floor(i / 4 / w)) % 256;
+            data[i + 2] = 79;
+            data[i + 3] = 255;
+          }
+          return { data };
         },
       };
     }
     return this.ctx;
   }
-  async convertToBlob({type,quality}: ImageEncodeOptions) {return new Blob([new Uint8Array(type==='image/png'?121:Math.round(1000*(quality||1)))],{type});}
+  async convertToBlob({ type, quality }: ImageEncodeOptions) {
+    return new Blob([new Uint8Array(type === 'image/png' ? 121 : Math.round(1000 * (quality || 1)))], { type });
+  }
 }
-globalThis.OffscreenCanvas=TestCanvas as unknown as typeof OffscreenCanvas;
-globalThis.createImageBitmap=async()=>({close(){}} as ImageBitmap);
-const tiles=[{start:0,end:280,sx:0,sy:0,sw:100,sh:280,blob:new Blob()}];
+globalThis.OffscreenCanvas = TestCanvas as unknown as typeof OffscreenCanvas;
+globalThis.createImageBitmap = async () => ({ close() {} }) as ImageBitmap;
+const tiles = [{ start: 0, end: 280, sx: 0, sy: 0, sw: 100, sh: 280, blob: new Blob() }];
 
-test('lossless repeated readback uses first-context hint and preserves RGB bytes',async()=>{
-  const canvas=await raster(tiles,100,0,0,100,140,1,{readback:true});
-  const {rgb}=await encodeImage(canvas,'lossless');
+test('lossless repeated readback uses first-context hint and preserves RGB bytes', async () => {
+  const canvas = await raster(tiles, 100, 0, 0, 100, 140, 1, { readback: true });
+  const { rgb } = await encodeImage(canvas, 'lossless');
   assert.ok(rgb);
-  const raw=inflateSync(rgb);
-  assert.equal(raw.length,100*140*3);
-  assert.deepEqual([...raw.subarray(100*64*3,100*64*3+3)],[11,64,79]);
-  assert.deepEqual([...raw.subarray(-3)],[11,139,79]);
-  assert.equal((canvas as unknown as TestCanvas).getContext('2d').getContextAttributes().willReadFrequently,true);
+  const raw = inflateSync(rgb);
+  assert.equal(raw.length, 100 * 140 * 3);
+  assert.deepEqual([...raw.subarray(100 * 64 * 3, 100 * 64 * 3 + 3)], [11, 64, 79]);
+  assert.deepEqual([...raw.subarray(-3)], [11, 139, 79]);
+  assert.equal((canvas as unknown as TestCanvas).getContext('2d').getContextAttributes().willReadFrequently, true);
 });
 
-test('JPEG raster does not request software readback and canvas guard rejects oversized pages',async()=>{
-  const canvas=await raster(tiles,100,0,0,100,100);
-  assert.equal((canvas as unknown as TestCanvas).getContext('2d').getContextAttributes().willReadFrequently,false);
-  await assert.rejects(raster([],100,0,0,40000,1),/too large/);
+test('JPEG raster does not request software readback and canvas guard rejects oversized pages', async () => {
+  const canvas = await raster(tiles, 100, 0, 0, 100, 100);
+  assert.equal((canvas as unknown as TestCanvas).getContext('2d').getContextAttributes().willReadFrequently, false);
+  await assert.rejects(raster([], 100, 0, 0, 40000, 1), /too large/);
 });
 
-test('worker returns exact PDF lengths for every quality and a PNG blob',async()=>{
+test('worker returns exact PDF lengths for every quality and a PNG blob', async () => {
   const messages: ExportResponse[] = [];
-  const scope: { postMessage(message: ExportResponse): void; onmessage?: (event: { data: ExportRequest }) => Promise<void> } = { postMessage: message => { messages.push(message); } };
+  const scope: {
+    postMessage(message: ExportResponse): void;
+    onmessage?: (event: { data: ExportRequest }) => Promise<void>;
+  } = {
+    postMessage: message => {
+      messages.push(message);
+    },
+  };
   globalThis.self = scope as unknown as typeof self;
   await import('../src/workers/export.js');
-  const plan=documentPlan([{x:0,y:0,w:100,h:140},{x:0,y:140,w:100,h:140}],{x:0,y:0,w:100,h:280});
-  const send = async (request: ExportRequest) => { messages.length = 0; assert.ok(scope.onmessage); await scope.onmessage({ data: request }); assert.equal(messages.filter(m => m.type === 'error').length, 0, JSON.stringify(messages)); return [...messages]; };
-  const sizes=await send({type:'sizes',tiles,W:100,plan,preferred:'lossless'});
-  assert.equal(sizes.filter(m=>m.type==='progress').length,8);
-  assert.equal(sizes.filter(m=>m.type==='size').length,4);
-  for(const item of sizes.filter(m=>m.type==='size')){
-    const file=(await send({type:'pdf',tiles,W:100,plan,quality:item.quality})).find(m=>m.type==='file');
+  const plan = documentPlan(
+    [
+      { x: 0, y: 0, w: 100, h: 140 },
+      { x: 0, y: 140, w: 100, h: 140 },
+    ],
+    { x: 0, y: 0, w: 100, h: 280 },
+  );
+  const send = async (request: ExportRequest) => {
+    messages.length = 0;
+    assert.ok(scope.onmessage);
+    await scope.onmessage({ data: request });
+    assert.equal(messages.filter(m => m.type === 'error').length, 0, JSON.stringify(messages));
+    return [...messages];
+  };
+  const sizes = await send({ type: 'sizes', tiles, W: 100, plan, preferred: 'lossless' });
+  assert.equal(sizes.filter(m => m.type === 'progress').length, 8);
+  assert.equal(sizes.filter(m => m.type === 'size').length, 4);
+  for (const item of sizes.filter(m => m.type === 'size')) {
+    const file = (await send({ type: 'pdf', tiles, W: 100, plan, quality: item.quality })).find(m => m.type === 'file');
     assert.ok(file);
-    assert.equal(file.blob.size,item.bytes);
-    assert.match(await file.blob.text(),/\/Type \/Pages \/Count 2/);
+    assert.equal(file.blob.size, item.bytes);
+    assert.match(await file.blob.text(), /\/Type \/Pages \/Count 2/);
   }
-  const png=(await send({type:'png',tiles,W:100,area:{x:0,y:0,w:100,h:100}})).find(m=>m.type==='file');
+  const png = (await send({ type: 'png', tiles, W: 100, area: { x: 0, y: 0, w: 100, h: 100 } })).find(
+    m => m.type === 'file',
+  );
   assert.ok(png);
-  assert.equal(png.blob.type,'image/png');
+  assert.equal(png.blob.type, 'image/png');
 });
