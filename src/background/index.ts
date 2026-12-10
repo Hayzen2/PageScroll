@@ -8,7 +8,10 @@ import { openScreenshotSession } from './tab-screenshot.js';
 import type { ScreenshotSession } from './tab-screenshot.js';
 import { notifyCaptureSaved } from '../shared/capture-events.js';
 import { createCaptureBadge } from './capture-badge.js';
+import { startPageKeepAlive } from './page-keep-alive.js';
+import { captureStep, SCREENSHOT_TIMEOUT_MS } from './capture-step.js';
 
+const CAPTURE_FRAME_LIMIT = 240;
 const { set: badge } = createCaptureBadge(chrome.action);
 // Clear a stale badge if the service worker was interrupted and restarted.
 void badge('');
@@ -26,8 +29,7 @@ function isPopupRequest(message: unknown): message is PopupRequest {
 }
 
 const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
-let running = false,
-  job: CaptureJob | null = null;
+let job: (CaptureJob & { interrupt: AbortController }) | null = null;
 let notice = '';
 const status = (): CaptureStatus =>
   job
@@ -40,85 +42,174 @@ const status = (): CaptureStatus =>
         title: job.title,
       }
     : { running: false, notice };
-async function ensureSelectedAtStart(tab: ChromeTab) {
-  const [active] = await chrome.tabs.query({ active: true, windowId: tab.windowId });
-  if (active?.id !== tab.id) throw new Error('Select the page before starting a capture.');
-}
 async function capture(tab: ChromeTab & { id: number }, initialDocumentId: string) {
-  if (running) return;
-  running = true;
+  if (job) return;
   notice = '';
-  job = { phase: 'capturing', stopRequested: false, percent: 0, screens: 0, title: tab.title || 'Web page' };
+  const interrupt = new AbortController();
+  job = { phase: 'capturing', stopRequested: false, percent: 0, screens: 0, title: tab.title || 'Web page', interrupt };
   const id = crypto.randomUUID();
+  const issuedAt = performance.timeOrigin + performance.now();
   const documentId = initialDocumentId;
   let started = false,
     switched = false;
   let capturedAny = false;
   let session: ScreenshotSession | undefined;
+  let viewportRevision = 0;
   const activated = (info: ChromeActiveInfo) => {
-    if (info.windowId === tab.windowId && info.tabId !== tab.id) switched = true;
+    if (info.windowId !== tab.windowId) return;
+    viewportRevision++;
+    if (info.tabId !== tab.id) switched = true;
+  };
+  const updated = (tabId: number, change: { status?: string; discarded?: boolean }) => {
+    if (tabId !== tab.id || interrupt.signal.aborted) return;
+    if (change.discarded) {
+      interrupt.abort(new Error('Chrome discarded the original page.'));
+    } else if (change.status === 'loading' || change.status === 'complete') {
+      // Loading can also change when a lazy iframe appears. Check the active
+      // main document before ending a capture based on a tab update.
+      void chrome.scripting
+        .executeScript({ target: { tabId }, func: () => true })
+        .then(([probe]) => {
+          if (probe?.documentId && probe.documentId !== documentId)
+            interrupt.abort(new Error('The original page navigated.'));
+        })
+        .catch(() => {
+          // The document-scoped heartbeat also detects access lost on navigation.
+        });
+    }
   };
   chrome.tabs.onActivated.addListener(activated);
+  chrome.tabs.onUpdated.addListener(updated);
   const runCommand = async (cmd: PageCommand, target = 0): Promise<Measurement | true> => {
     const result = await chrome.scripting.executeScript({
       target: { tabId: tab.id, documentIds: [documentId] },
       func: pageCommand,
-      args: [cmd, id, target],
+      args: [cmd, id, target, issuedAt],
     });
     if (!result[0] || result[0].result == null) throw new Error(result[0]?.error || 'Cannot access the page.');
     if (result[0].documentId !== documentId) throw new Error('The original document changed.');
     return result[0].result;
   };
-  const run = async (cmd: Exclude<PageCommand, 'restore'>, target = 0): Promise<Measurement> => {
-    const result = await runCommand(cmd, target);
+  const run = async (cmd: Exclude<PageCommand, 'keepalive' | 'restore'>, target = 0): Promise<Measurement> => {
+    const result = await captureStep(
+      () => runCommand(cmd, target),
+      30_000,
+      'The page did not respond. Retry.',
+      interrupt.signal,
+    );
     if (result === true) throw new Error('Missing viewport measurement.');
     return result;
   };
+  let stopKeepAlive = () => {};
+  const restorePage = () => {
+    stopKeepAlive();
+    return captureStep(() => runCommand('restore'), 5000, 'The page did not respond to cleanup.');
+  };
+  const closeSession = () =>
+    captureStep(async () => session?.close(), 5000, 'Chrome did not end the capture session.').catch(() => {});
   try {
     await chrome.action.setBadgeBackgroundColor({ color: '#a5573f' }).catch(() => {});
     await badge('…');
-    session = await openScreenshotSession(tab.id, chrome.debugger, reason => {
-      // Chrome's banner Cancel button is a user-requested stop, just like
-      // the popup button. Other detach reasons remain unexpected interruptions.
-      if (reason === 'canceled_by_user' && job) job.stopRequested = true;
-    });
+    session = await openScreenshotSession(
+      tab.id,
+      chrome.debugger,
+      reason => {
+        // Chrome's banner Cancel button is a user-requested stop, just like
+        // the popup button. Other detach reasons remain unexpected interruptions.
+        if (reason === 'canceled_by_user' && job?.interrupt === interrupt) job.stopRequested = true;
+        interrupt.abort(new Error('Chrome ended the capture session.'));
+      },
+      interrupt.signal,
+    );
+    interrupt.signal.throwIfAborted();
     started = true;
     let m = await run('init');
+    // Keep the page's watchdog fed while a background tab slows a step down.
+    let failedPings = 0;
+    stopKeepAlive = startPageKeepAlive(async () => {
+      try {
+        await runCommand('keepalive');
+        failedPings = 0;
+      } catch (error) {
+        // A vanished document can leave Chrome's screenshot command pending.
+        if (++failedPings >= 2 && job?.interrupt === interrupt && job.phase === 'capturing') interrupt.abort(error);
+      }
+    });
     if (m.w < 1 || m.h < 1) throw new Error('No usable viewport.');
     if (Math.abs(m.y) > 1) throw new Error('Could not reach the top of the scrolling area.');
-    const base = { ...m },
-      frames: CaptureFrame[] = [];
+    let base = { ...m };
+    const frames: CaptureFrame[] = [];
     let covered = 0,
-      warning = '';
+      warning = '',
+      resizeRetries = 0,
+      lastFrameRevision = viewportRevision;
     const sameRect = (a: Measurement, b: Measurement) =>
       (['w', 'h', 'left', 'top', 'innerW', 'innerH'] as const).every(k => a[k] === b[k]);
+    const viewportHeightChanged = (before: Measurement, after: Measurement) =>
+      before.kind === 'Web page' &&
+      before.innerH !== after.innerH &&
+      after.h > 0 &&
+      before.w === after.w &&
+      before.innerW === after.innerW;
+    const retryResize = (before: Measurement, after: Measurement) =>
+      viewportHeightChanged(before, after) && ++resizeRetries <= 3;
+    const checkFrame = (before: Measurement, after: Measurement) => {
+      if (Math.abs(after.y - before.y) <= 1 && sameRect(after, before)) return false;
+      // Chrome can resize the viewport while its debugger banner is changing.
+      // Discard the ambiguous frame and require stable geometry for the stitch.
+      if (
+        (!frames.length ? after.y === 0 : after.y === before.y && viewportRevision !== lastFrameRevision) &&
+        retryResize(before, after)
+      )
+        return true;
+      throw new Error('The page moved during capture. Retry.');
+    };
     try {
-      for (let i = 0; i < 240; i++) {
+      while (frames.length < CAPTURE_FRAME_LIMIT) {
         if (job.stopRequested) break;
-        if (!sameRect(m, base)) throw new Error('The capture area changed size. Retry without resizing.');
         if (m.y > covered + 1) throw new Error('The viewer skipped part of the page. Retry.');
         // The debugger session is tied to tab.id. Selecting another tab cannot
         // change the screenshot source. Let the renderer settle between frames.
         await sleep(150);
-        if (job.stopRequested) break;
-        const blob = await session.screenshot();
+        const before = await run('measure');
+        if (checkFrame(m, before)) {
+          m = before;
+          continue;
+        }
+        if (frames.length && !sameRect(before, base)) {
+          if (viewportRevision !== lastFrameRevision && retryResize(base, before)) continue;
+          throw new Error('The capture area changed size. Retry without resizing.');
+        }
+        if (before.y > covered) throw new Error('The viewer skipped part of the page. Retry.');
+        if (before.y + before.h <= covered) throw new Error('The capture area stopped advancing. Retry.');
+        const blob = await captureStep(
+          () => session!.screenshot(),
+          SCREENSHOT_TIMEOUT_MS,
+          'Chrome did not return a screenshot within 3 minutes. Retry.',
+          interrupt.signal,
+        );
         const after = await run('measure');
-        if (Math.abs(after.y - m.y) > 1 || !sameRect(after, m))
-          throw new Error('The page moved during capture. Retry.');
-        frames.push({ ...m, blob });
+        if (checkFrame(before, after)) {
+          m = after;
+          continue;
+        }
+        if (!frames.length) base = before;
+        resizeRetries = 0;
+        lastFrameRevision = viewportRevision;
+        frames.push({ ...before, blob });
         capturedAny = true;
-        covered = Math.max(covered, m.y + m.h);
+        covered = Math.max(covered, before.y + before.h);
         m = after;
         job.screens = frames.length;
         job.percent = Math.min(99, Math.round((100 * covered) / Math.max(m.total, covered)));
         await badge(`${job.percent}%`);
         if (job.stopRequested) break;
-        if (covered >= m.total - 1) {
+        if (covered >= m.total) {
           m = await run('settle');
-          if (covered >= m.total - 1 || job.stopRequested) break;
+          if (covered >= m.total || job.stopRequested) break;
         }
-        if (i === 239) {
-          warning = 'Capture reached the 240-screen limit. More content may exist below.';
+        if (frames.length === CAPTURE_FRAME_LIMIT) {
+          warning = `Capture reached the ${CAPTURE_FRAME_LIMIT}-screen limit. More content may exist below.`;
           break;
         }
         const next = await run('scroll', Math.max(0, covered - 40));
@@ -137,7 +228,7 @@ async function capture(tab: ChromeTab & { id: number }, initialDocumentId: strin
     job.phase = 'finishing';
     if (job.stopRequested) {
       if (!frames.length) {
-        await runCommand('restore');
+        await restorePage();
         started = false;
         notice = 'Capture stopped before any screenshot was saved.';
         await badge('');
@@ -171,7 +262,7 @@ async function capture(tab: ChromeTab & { id: number }, initialDocumentId: strin
     if (!recovered.pages.length && base.kind === 'Google Docs viewer')
       warning += (warning ? ' ' : '') + 'Original page boundaries could not be verified.';
     try {
-      await runCommand('restore');
+      await restorePage();
     } catch (error) {
       warning += (warning ? ' ' : '') + 'Original page could not be restored. ' + errorMessage(error);
     }
@@ -193,7 +284,7 @@ async function capture(tab: ChromeTab & { id: number }, initialDocumentId: strin
     notice = warning ? 'Capture saved. Review it in the library.' : 'Capture saved to library.';
     notifyCaptureSaved();
     await badge('✓');
-    await session.close().catch(() => {});
+    await closeSession();
     session = undefined;
     try {
       const url = chrome.runtime.getURL('editor.html?id=' + encodeURIComponent(id));
@@ -215,7 +306,7 @@ async function capture(tab: ChromeTab & { id: number }, initialDocumentId: strin
   } catch (error) {
     if (started) {
       try {
-        await runCommand('restore');
+        await restorePage();
       } catch {
         // Best effort: the tab may have navigated or closed; the capture is already handled.
       }
@@ -228,9 +319,10 @@ async function capture(tab: ChromeTab & { id: number }, initialDocumentId: strin
       notice = 'Capture failed: ' + errorMessage(error);
     }
   } finally {
-    await session?.close().catch(() => {});
+    stopKeepAlive();
+    await closeSession();
     chrome.tabs.onActivated.removeListener(activated);
-    running = false;
+    chrome.tabs.onUpdated.removeListener(updated);
     job = null;
   }
 }
@@ -245,6 +337,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
     if (message.type === 'stop') {
       if (job && job.phase === 'capturing') {
         job.stopRequested = true;
+        job.interrupt.abort(new Error('Capture stopped.'));
       }
       return status();
     }
@@ -252,16 +345,15 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
       await chrome.tabs.create({ url: libraryURL, active: true });
       return { opened: true };
     }
-    if (running) throw new Error('A capture is already running. Stop it first.');
+    if (job) throw new Error('A capture is already running. Stop it first.');
     if (!Number.isInteger(message.tabId)) throw new Error('No active page found.');
     const tab = await chrome.tabs.get(message.tabId);
     if (tab.id === undefined || !tab.url || !/^(https?:|file:)/.test(tab.url))
       throw new Error('Open a regular webpage to start a capture.');
-    await ensureSelectedAtStart(tab);
     // Check the user-invoked activeTab permission before accepting the job.
     const [probe] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: () => true });
     if (!probe?.documentId || probe.result !== true) throw new Error('Cannot access the original document.');
-    if (running) throw new Error('A capture is already running.');
+    if (job) throw new Error('A capture is already running.');
     void capture({ ...tab, id: tab.id }, probe.documentId);
     return status();
   })().then(

@@ -38,6 +38,7 @@ declare const chrome: {
     get(id: number): Promise<ChromeTab>;
     create(options: { url: string; active: boolean; windowId?: number }): Promise<ChromeTab>;
     onActivated: ChromeEvent<(info: ChromeActiveInfo) => void>;
+    onUpdated: ChromeEvent<(tabId: number, change: { status?: string; discarded?: boolean }) => void>;
   };
   windows: { getLastFocused(): Promise<{ id?: number; focused: boolean }> };
   debugger: {
@@ -45,8 +46,13 @@ declare const chrome: {
     detach(target: ChromeDebuggee): Promise<void>;
     sendCommand(
       target: ChromeDebuggee,
-      method: 'Page.captureScreenshot',
-      params: { format: 'png'; fromSurface: boolean; captureBeyondViewport: boolean },
+      ...command:
+        | [
+            method: 'Page.captureScreenshot',
+            params: { format: 'png'; fromSurface: boolean; captureBeyondViewport: boolean },
+          ]
+        | [method: 'Page.startScreencast', params: { format: 'png'; maxWidth: number; maxHeight: number }]
+        | [method: 'Page.stopScreencast', params: Record<string, never>]
     ): Promise<unknown>;
     onDetach: ChromeEvent<(source: ChromeDebuggee, reason: string) => void>;
   };

@@ -13,6 +13,7 @@
     "build": "npm run clean && tsc -p tsconfig.json --noEmit && tsc -p tsconfig.tools.json && node .build/scripts/build.js",
     "test": "npm run clean && tsc -p tsconfig.tools.json && node --test .build/tests/*.test.js",
     "test:e2e": "npm run build && playwright test",
+    "test:capture": "npm run build && node e2e/background-capture.mjs",
     "test:e2e:ui": "npm run build && playwright test --ui",
     "check": "npm run lint && npm run format:check && npm run build && node .build/scripts/check.js && node --test .build/tests/*.test.js",
     "clean": "node -e \"require('node:fs').rmSync('.build', { recursive: true, force: true })\""

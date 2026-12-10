@@ -40,15 +40,16 @@ If you already have a built extension, load the extracted folder containing `man
 
 Built with strict TypeScript (compiled to native JavaScript ES modules), HTML, Tailwind CSS 4, and Chrome Manifest V3. IndexedDB handles storage; Canvas and Web Workers handle image processing and exports. No backend or runtime npm dependencies are required.
 
-| Command             | Description                                                            |
-| ------------------- | ---------------------------------------------------------------------- |
-| `npm run build`     | Build the extension into `dist/`                                       |
-| `npm run typecheck` | Check TypeScript without emitting files                                |
-| `npm test`          | Compile and run automated tests                                        |
-| `npm run lint`      | Lint with ESLint                                                       |
-| `npm run format`    | Format with Prettier (`format:check` to verify only)                   |
-| `npm run check`     | Lint, check formatting, build, validate extension files, and run tests |
-| `npm run test:e2e`  | Build, then run the Playwright browser tests                           |
+| Command                | Description                                                            |
+| ---------------------- | ---------------------------------------------------------------------- |
+| `npm run build`        | Build the extension into `dist/`                                       |
+| `npm run typecheck`    | Check TypeScript without emitting files                                |
+| `npm test`             | Compile and run automated tests                                        |
+| `npm run lint`         | Lint with ESLint                                                       |
+| `npm run format`       | Format with Prettier (`format:check` to verify only)                   |
+| `npm run check`        | Lint, check formatting, build, validate extension files, and run tests |
+| `npm run test:e2e`     | Build, then run the Playwright browser tests                           |
+| `npm run test:capture` | Build, then run headed Chromium capture and pixel-integrity tests      |
 
 ```text
 src/
@@ -77,6 +78,15 @@ npx playwright show-report        # open the last HTML report
 
 Failures keep a screenshot and a trace in `test-results/`. Review screenshots for every page and width are written to `e2e-screens/`.
 
+```bash
+npm run test:capture
+npm run test:capture -- foreground:10000 repeat:10000 cancel:10000
+```
+
+The capture suite launches a headed Chromium process with a temporary profile and normal background rendering settings. Its test copy grants script access to loopback fixtures so it can start captures without clicking the toolbar. It uses the real debugger, page script, storage, preview and export rasterizer. The runner reports tab visibility, selection, window focus and stage timings, and checks row order, dimensions, sticky content, and a lazy-loaded marker on 10,000, 40,000 and 60,000 CSS-pixel fixtures. The full run can take several minutes. Set `CAPTURE_CHROMIUM` to select a Chromium or Chrome for Testing executable, or `CAPTURE_TRACE=1` to print individual events.
+
+On Windows, `npm run test:capture -- app:10000` checks focus transfer to a temporary desktop app. Run it on an interactive desktop that permits the app to take focus.
+
 Edit `src/`, rebuild, then reload the extension in Chrome. Do not edit `dist/` directly. TypeScript sources use `.js` import specifiers because Chrome runs the emitted ES modules. The local Chrome API declarations cover only APIs used by PageScroll. The single icon source is `src/icons/pagescroll.svg`; the build generates the PNG sizes required by Chrome using sharp (development only).
 
 ## 🔒 Local storage and privacy
@@ -97,7 +107,7 @@ Choose **Content blocks · 1 per page** for vertically stacked images or questio
 - Background rendering may be slower or incomplete on dynamic or lazy-loaded pages; verify the result in the library.
 - Google Docs page detection works best with both page edges visible. Use manual selection or A4 if detection fails.
 - PDFs contain screenshot images, not editable text. Lossless export cannot restore missing detail.
-- Background capture uses Chrome DevTools Protocol (CDP); full installed-extension and live Google Docs integration are still being tested.
+- Chrome can delay screenshots when a tab or window is in the background. You can stop while a screenshot is pending. If one screenshot attempt takes three minutes, the capture ends and any collected portion is marked as interrupted.
 
 ## License
 

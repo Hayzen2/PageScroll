@@ -2,29 +2,72 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { CaptureRecord, PageCommand } from '../src/types/capture.js';
 import type { PopupRequest, PopupResponse } from '../src/types/messages.js';
+import { SCREENSHOT_TIMEOUT_MS } from '../src/background/capture-step.js';
 
 // Simulate the extension APIs, not the browser compositor. Run the actual
 // background module, including its storage and popup request paths.
-const scenarios = ['normal', 'popup-stop', 'banner-cancel', 'early-cancel', 'unexpected-detach'] as const;
+const scenarios = [
+  'normal',
+  'popup-stop',
+  'banner-cancel',
+  'early-cancel',
+  'unexpected-detach',
+  'stalled-screenshot',
+  'cancel-stalled-screenshot',
+  'timeout-stalled-screenshot',
+  'navigate-stalled-screenshot',
+  'viewport-height-change',
+  'tab-switch-resize',
+  'mid-capture-resize',
+  'actual-page-movement',
+] as const;
+const PAGE_WATCHDOG_MS = 30_000;
 for (const scenario of scenarios)
-  test(`background capture: ${scenario}`, async () => {
+  test(`background capture: ${scenario}`, async t => {
     const sourceId = 42,
       otherId = 99,
       documentId = 'original-document';
     let active = sourceId,
       scroll = 0,
-      restored = false;
+      restored = false,
+      navigated = false;
     let saved: CaptureRecord | undefined;
     const screenshots: number[] = [],
       badges: string[] = [],
       created: string[] = [];
     const listeners = new Set<(info: ChromeActiveInfo) => void>();
+    const updates = new Set<(tabId: number, change: { status?: string }) => void>();
     const detachListeners = new Set<(source: ChromeDebuggee, reason: string) => void>();
     const detachExternally = (reason: string) => {
       for (const listener of detachListeners) listener({ tabId: sourceId }, reason);
     };
     let messageListener!: (message: unknown, sender: ChromeSender, respond: (response: PopupResponse) => void) => void;
     let detachCount = 0;
+    let releaseScreenshot: (() => void) | undefined;
+    let resizedOnce = false;
+    const stalled =
+      scenario === 'cancel-stalled-screenshot' ||
+      scenario === 'timeout-stalled-screenshot' ||
+      scenario === 'navigate-stalled-screenshot';
+    if (scenario === 'timeout-stalled-screenshot') {
+      const schedule = globalThis.setTimeout;
+      t.mock.method(globalThis, 'setTimeout', (callback: () => void, ms: number) =>
+        schedule(callback, ms === SCREENSHOT_TIMEOUT_MS ? 50 : ms),
+      );
+    }
+    let now = 0,
+      lastPageCommand = 0,
+      expired = false;
+    let heartbeat: (() => void) | undefined;
+    if (scenario === 'stalled-screenshot') {
+      t.mock.method(globalThis, 'setInterval', (callback: () => void) => {
+        heartbeat = callback;
+      });
+      t.mock.method(globalThis, 'clearInterval', () => {
+        heartbeat = undefined;
+      });
+    }
+    const commands: PageCommand[] = [];
     const turn = (fn: () => void) => queueMicrotask(fn);
     Object.defineProperty(globalThis, 'indexedDB', {
       configurable: true,
@@ -81,6 +124,10 @@ for (const scenario of scenarios)
           addListener: (fn: (info: ChromeActiveInfo) => void) => listeners.add(fn),
           removeListener: (fn: (info: ChromeActiveInfo) => void) => listeners.delete(fn),
         },
+        onUpdated: {
+          addListener: (fn: (tabId: number, change: { status?: string }) => void) => updates.add(fn),
+          removeListener: (fn: (tabId: number, change: { status?: string }) => void) => updates.delete(fn),
+        },
       },
       windows: {
         async getLastFocused() {
@@ -96,13 +143,26 @@ for (const scenario of scenarios)
       scripting: {
         async executeScript({ target, args }: { target: ChromeInjectionTarget; args?: [PageCommand, string, number] }) {
           assert.equal(target.tabId, sourceId);
-          if (!args) return [{ result: true, documentId }];
+          if (!args) return [{ result: true, documentId: navigated ? 'new-document' : documentId }];
           assert.deepEqual(target.documentIds, [documentId]);
+          commands.push(args[0]);
+          if (now - lastPageCommand >= PAGE_WATCHDOG_MS) expired = true;
+          lastPageCommand = now;
+          // executeScript reports a page-side throw as a missing result.
+          if (expired) return [{ result: null, documentId }];
+          if (args[0] === 'keepalive') return [{ result: true, documentId }];
           if (args[0] === 'restore') {
             restored = true;
             return [{ result: true, documentId }];
           }
-          if (args[0] === 'scroll') scroll = Math.min(args[2], 900);
+          const temporaryResize = scenario === 'tab-switch-resize' && screenshots.length === 2 && !resizedOnce;
+          if (temporaryResize) resizedOnce = true;
+          const resized =
+            (scenario === 'viewport-height-change' && screenshots.length >= 1) ||
+            (scenario === 'mid-capture-resize' && screenshots.length >= 2) ||
+            temporaryResize;
+          const h = resized ? 480 : 500;
+          if (args[0] === 'scroll') scroll = Math.min(args[2], 1400 - h);
           return [
             {
               documentId,
@@ -110,10 +170,10 @@ for (const scenario of scenarios)
                 left: 0,
                 top: 0,
                 w: 800,
-                h: 500,
-                y: scroll,
+                h,
+                y: scenario === 'actual-page-movement' && screenshots.length ? scroll + 25 : scroll,
                 innerW: 800,
-                innerH: 500,
+                innerH: h,
                 total: 1400,
                 totalW: 800,
                 kind: 'Web page',
@@ -136,9 +196,31 @@ for (const scenario of scenarios)
             detachExternally(scenario === 'unexpected-detach' ? 'target_closed' : 'canceled_by_user');
             throw new Error('Debugger is not attached');
           }
+          if (scenario === 'stalled-screenshot' && screenshots.length === 2) {
+            for (let i = 0; i < 7; i++) {
+              now += 5000;
+              heartbeat?.();
+              await new Promise(resolve => setImmediate(resolve));
+            }
+          }
+          if (stalled && screenshots.length === 2)
+            await new Promise<void>(resolve => {
+              releaseScreenshot = resolve;
+              if (scenario === 'navigate-stalled-screenshot') {
+                navigated = true;
+                for (const listener of updates) listener(sourceId, { status: 'loading' });
+              }
+            });
+          if (scenario === 'normal' && screenshots.length === 2) {
+            for (const listener of updates) listener(sourceId, { status: 'loading' });
+          }
           if (screenshots.length === 1) {
             active = otherId;
             for (const listener of listeners) listener({ tabId: otherId, windowId: 1 });
+          }
+          if (scenario === 'tab-switch-resize' && screenshots.length === 2) {
+            active = sourceId;
+            for (const listener of listeners) listener({ tabId: sourceId, windowId: 1 });
           }
           return { data: 'iVBORw0KGgo=' };
         },
@@ -160,8 +242,15 @@ for (const scenario of scenarios)
         new Promise<PopupResponse>(resolve =>
           messageListener(request, { id: 'test', url: 'chrome-extension://test/popup.html' }, resolve),
         );
-      const started = await send({ type: 'start', tabId: sourceId });
+      const starting = send({ type: 'start', tabId: sourceId });
+      const duplicate = scenario === 'normal' ? send({ type: 'start', tabId: sourceId }) : undefined;
+      const started = await starting;
       assert.ok(started.ok && 'running' in started && started.running);
+      if (duplicate) {
+        const rejected = await duplicate;
+        assert.ok(!rejected.ok);
+        assert.match(rejected.error, /already running/);
+      }
       let requestedStop = false,
         finished = false;
       const until = Date.now() + 6000;
@@ -171,9 +260,14 @@ for (const scenario of scenarios)
           if (!state.running) {
             finished = true;
             if (scenario === 'early-cancel') assert.match(state.notice || '', /before any screenshot/);
+            if (scenario === 'actual-page-movement') assert.match(state.notice || '', /page moved/);
             break;
           }
-          if (scenario === 'popup-stop' && !requestedStop && state.screens >= 1) {
+          if (
+            !requestedStop &&
+            ((scenario === 'popup-stop' && state.screens >= 1) ||
+              (scenario === 'cancel-stalled-screenshot' && releaseScreenshot))
+          ) {
             requestedStop = true;
             await send({ type: 'stop' });
           }
@@ -181,10 +275,23 @@ for (const scenario of scenarios)
         await new Promise(resolve => setTimeout(resolve, 30));
       }
       assert.equal(finished, true, 'capture settled');
+      if (stalled) {
+        assert.ok(releaseScreenshot);
+        const completed = saved;
+        releaseScreenshot();
+        await new Promise(resolve => setImmediate(resolve));
+        assert.equal(saved, completed, 'late screenshot cannot affect a finished job');
+      }
       assert.equal(restored, true);
       assert.ok(screenshots.every(id => id === sourceId));
       assert.equal(detachListeners.size, 0);
-      if (scenario === 'normal') {
+      const restoreAt = commands.lastIndexOf('restore');
+      assert.equal(commands.slice(restoreAt).includes('keepalive'), false, 'no keep-alive after restore');
+      if (scenario === 'stalled-screenshot') {
+        assert.equal(commands.filter(command => command === 'keepalive').length, 7);
+        assert.equal(heartbeat, undefined);
+      }
+      if (scenario === 'normal' || scenario === 'stalled-screenshot') {
         assert.equal(active, otherId);
         assert.deepEqual(screenshots, [sourceId, sourceId, sourceId]);
         assert.equal(saved?.height, 1400);
@@ -193,6 +300,23 @@ for (const scenario of scenarios)
         assert.equal(detachCount, 1);
         assert.equal(badges.at(-1), '✓');
         assert.deepEqual(created, []);
+      } else if (scenario === 'viewport-height-change') {
+        assert.equal(saved?.height, 1400);
+        assert.equal(saved?.warning, '');
+        assert.equal(screenshots.length, (saved?.frames.length ?? 0) + 1);
+        assert.ok(saved?.frames.every(frame => frame.h === 480));
+      } else if (scenario === 'tab-switch-resize') {
+        assert.equal(saved?.height, 1400);
+        assert.equal(saved?.warning, '');
+        assert.equal(screenshots.length, 4);
+        assert.ok(saved?.frames.every(frame => frame.h === 500));
+        assert.deepEqual(created, []);
+      } else if (scenario === 'mid-capture-resize') {
+        assert.equal(saved?.height, 500);
+        assert.match(saved?.warning || '', /page moved/);
+      } else if (scenario === 'actual-page-movement') {
+        assert.equal(saved, undefined);
+        assert.equal(detachCount, 1);
       } else if (scenario === 'early-cancel') {
         assert.equal(saved, undefined);
         assert.deepEqual(created, []);
@@ -202,7 +326,11 @@ for (const scenario of scenarios)
         assert.equal(active, otherId);
         assert.equal(saved?.height, 500);
         assert.equal(saved?.frames.length, 1);
-        if (scenario === 'unexpected-detach') {
+        if (
+          scenario === 'unexpected-detach' ||
+          scenario === 'timeout-stalled-screenshot' ||
+          scenario === 'navigate-stalled-screenshot'
+        ) {
           assert.match(saved?.warning || '', /Capture interrupted/);
           assert.deepEqual(created, []);
           assert.equal(badges.at(-1), '✓');
@@ -211,10 +339,12 @@ for (const scenario of scenarios)
           assert.deepEqual(created, ['chrome-extension://test/editor.html?id=' + saved?.id]);
           assert.equal(badges.at(-1), '');
         }
-        assert.equal(detachCount, scenario === 'popup-stop' ? 1 : 0);
+        assert.equal(detachCount, scenario === 'popup-stop' || stalled ? 1 : 0);
       }
       assert.equal(listeners.size, 0);
+      assert.equal(updates.size, 0);
     } finally {
+      releaseScreenshot?.();
       Reflect.deleteProperty(globalThis, 'chrome');
       Reflect.deleteProperty(globalThis, 'indexedDB');
     }

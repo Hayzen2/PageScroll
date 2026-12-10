@@ -54,4 +54,4 @@ export interface Tile {
   blob: Blob;
 }
 export type PageSource = '' | 'Partial' | 'Detected' | 'Suggested' | 'Manual';
-export type PageCommand = 'init' | 'measure' | 'scroll' | 'settle' | 'restore';
+export type PageCommand = 'init' | 'measure' | 'scroll' | 'settle' | 'keepalive' | 'restore';
