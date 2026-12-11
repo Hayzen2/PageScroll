@@ -95,6 +95,39 @@ export async function saveCaptureEdits(
   return redactions;
 }
 export const deleteCapture = (id: string) => dbRequest('readwrite', s => s.delete(id));
+export const snapshotCaptures = () => dbRequest<CaptureRecord[]>('readonly', store => store.getAll());
+
+/** Add a validated backup in one transaction. A checkpoint can later be promoted to the library. */
+export async function restoreCaptures(records: readonly CaptureRecord[]): Promise<number> {
+  if (!records.length) return 0;
+  let renamed = 0;
+  await dbRequest(
+    'readwrite',
+    (store, tx) => {
+      const savedKeys = store.getAllKeys();
+      // Requests in this transaction finish in order, so savedKeys is ready in this handler.
+      const checkpointKeys = tx.objectStore(CHECKPOINTS).getAllKeys();
+      checkpointKeys.onsuccess = () => {
+        const used = new Set([...savedKeys.result, ...checkpointKeys.result]);
+        const reserved = new Set(records.map(record => record.id));
+        for (const record of records) {
+          let id = record.id;
+          if (used.has(id)) {
+            do id = crypto.randomUUID();
+            while (used.has(id) || reserved.has(id));
+            renamed++;
+          }
+          store.add({ ...record, id });
+          used.add(id);
+        }
+      };
+      return checkpointKeys;
+    },
+    [CAPTURES, CHECKPOINTS],
+  );
+  return renamed;
+}
+
 // Read only metadata and a reference to the first frame. No image decoding here.
 export async function listCaptures(): Promise<CaptureSummary[]> {
   const db = await openDB();

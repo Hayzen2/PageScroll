@@ -22,6 +22,7 @@ Capture full webpages, crop what you need, and export to PDF or PNG. PageScroll 
 - Use **Copy PNG** to put the current crop and its redactions on the clipboard.
 - Choose image quality and see the calculated PDF size before downloading.
 - Search, sort, reopen, and delete captures in your local library.
+- Back up and restore the library locally, including original screenshots and saved edits.
 - Responsive interface with Vietnamese text support.
 
 ## 🛠 Getting started
@@ -98,6 +99,8 @@ Edit `src/`, rebuild, then reload the extension in Chrome. Do not edit `dist/` d
 ## 🔒 Local storage and privacy
 
 Captures, page titles, and URLs are stored in your browser using IndexedDB. Nothing is uploaded by PageScroll. Captures remain until deleted or browser storage is cleared. Reopening a capture restores its crop, selected pages, PDF layout, and image quality.
+
+Use **Back up library** to download a `.pagescroll` file and **Restore backup** to add its captures to a library. The backup contains original screenshots and their saved redaction settings. Keep the file private if the source captures contain sensitive information.
 
 When updating, replace the files in the same extension directory and reload it. Do not uninstall it or change its ID if you want to keep your library. Downloaded PDFs and PNGs are separate files.
 

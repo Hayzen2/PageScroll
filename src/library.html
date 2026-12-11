@@ -137,9 +137,31 @@
           >
         </button>
       </section>
-      <footer class="mt-auto border-t border-line pt-4 text-muted">
-        Captures are stored only in this browser until you delete them. Downloaded PDF and PNG files are separate and
-        are not affected.
+      <footer class="mt-auto flex flex-wrap items-start justify-between gap-x-6 gap-y-3 border-t border-line pt-4">
+        <div class="max-w-xl text-muted">
+          <p>Captures are stored in this browser. Downloaded PDF and PNG files stay where you saved them.</p>
+          <p class="mt-1" id="backupHint">Backups include the original screenshots, even in redacted areas.</p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <button
+            aria-describedby="backupHint"
+            class="btn btn-secondary aria-disabled:cursor-not-allowed aria-disabled:opacity-45"
+            disabled
+            id="backup"
+            type="button"
+          >
+            Back up library
+          </button>
+          <button
+            class="btn btn-secondary aria-disabled:cursor-not-allowed aria-disabled:opacity-45"
+            id="restore"
+            type="button"
+          >
+            Restore backup
+          </button>
+          <input accept=".pagescroll" hidden id="backupFile" type="file" />
+        </div>
+        <output aria-live="polite" class="min-h-5 w-full leading-5 wrap-anywhere text-muted" id="backupStatus"></output>
       </footer>
     </main>
     <script src="library/index.js" type="module"></script>

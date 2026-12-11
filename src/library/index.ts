@@ -1,17 +1,19 @@
 import type { CaptureSummary } from '../types/capture.js';
-import { listCaptures, deleteCapture, deleteCaptures } from '../shared/storage.js';
+import { listCaptures, deleteCapture, deleteCaptures, restoreCaptures, snapshotCaptures } from '../shared/storage.js';
 import { formatSize as size, displayTitle, searchKey } from '../shared/format.js';
 import { deleteWithConfirmation } from '../shared/delete-action.js';
 import { confirmDialog } from '../shared/confirm-dialog.js';
 import { captureWarning } from '../shared/capture-warning.js';
 import { $ } from './elements.js';
 import { errorMessage } from '../shared/dom.js';
-import { subscribeCaptureSaved } from '../shared/capture-events.js';
+import { notifyCaptureSaved, subscribeCaptureSaved } from '../shared/capture-events.js';
+import { BACKUP_EXTENSION, decodeLibraryBackup, encodeLibraryBackup } from '../shared/library-backup.js';
 
 let items: CaptureSummary[] = [],
   loaded = false,
   refreshVersion = 0,
   noteTimer: ReturnType<typeof setTimeout> | undefined;
+let backupBusy = false;
 /** Rendered rows are kept by id, so search and sort reorder nodes instead of reloading thumbnails. */
 const cards = new Map<string, { node: HTMLElement; url: string; key: string }>();
 const date = (n: number) => new Date(n).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
@@ -152,6 +154,7 @@ function render() {
     ? `${items.length} ${items.length === 1 ? 'capture' : 'captures'}, ${size(total)}`
     : 'No captures';
   $('clear').disabled = !items.length;
+  $('backup').disabled = !items.length;
   $('search').disabled = $('sort').disabled = !items.length && !term;
   const live = new Set(items.map(r => r.id));
   for (const id of [...cards.keys()]) if (!live.has(id)) dropCard(id);
@@ -212,6 +215,60 @@ $('retry').onclick = async () => {
   $('retry').setAttribute('aria-busy', 'true');
   await refresh();
   $('retry').setAttribute('aria-busy', 'false');
+};
+function backupStatus(message: string, error = false) {
+  $('backupStatus').textContent = message;
+  $('backupStatus').classList.toggle('text-danger', error);
+}
+async function runBackupAction(progress: string, failure: string, action: () => Promise<void>) {
+  if (backupBusy) return;
+  backupBusy = true;
+  $('backup').setAttribute('aria-disabled', 'true');
+  $('restore').setAttribute('aria-disabled', 'true');
+  backupStatus(progress);
+  try {
+    await action();
+  } catch (error) {
+    backupStatus(`${failure} ${errorMessage(error)}`, true);
+  } finally {
+    backupBusy = false;
+    $('backup').removeAttribute('aria-disabled');
+    $('restore').removeAttribute('aria-disabled');
+  }
+}
+$('backup').onclick = () =>
+  runBackupAction('Preparing backup…', 'Couldn’t back up the library.', async () => {
+    const records = await snapshotCaptures();
+    const url = URL.createObjectURL(encodeLibraryBackup(records));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `pagescroll-backup-${new Date().toISOString().slice(0, 10)}${BACKUP_EXTENSION}`;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    backupStatus('Backup download started.');
+  });
+$('restore').onclick = () => {
+  if (!backupBusy) $('backupFile').click();
+};
+$('backupFile').onchange = () => {
+  const file = $('backupFile').files?.[0];
+  $('backupFile').value = '';
+  if (!file) return;
+  return runBackupAction('Restoring backup…', 'Couldn’t restore backup.', async () => {
+    const records = await decodeLibraryBackup(file);
+    if (!records.length) {
+      backupStatus('This backup contains no captures.');
+      return;
+    }
+    const renamed = await restoreCaptures(records);
+    notifyCaptureSaved();
+    await refresh();
+    const captures = records.length === 1 ? 'capture' : 'captures';
+    const copies = renamed ? ` ${renamed} ${renamed === 1 ? 'capture was' : 'captures were'} added as copies.` : '';
+    backupStatus(`Restored ${records.length} ${captures}.${copies}`);
+  });
 };
 $('clear').onclick = () => {
   // The dialog is async and the library can refresh meanwhile: delete only what was confirmed.

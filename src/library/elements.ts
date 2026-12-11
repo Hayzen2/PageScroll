@@ -13,5 +13,9 @@ interface Elements {
   error: HTMLElement;
   errorText: HTMLParagraphElement;
   retry: HTMLButtonElement;
+  backup: HTMLButtonElement;
+  restore: HTMLButtonElement;
+  backupFile: HTMLInputElement;
+  backupStatus: HTMLOutputElement;
 }
 export const $ = <K extends keyof Elements>(id: K): Elements[K] => byId<Elements[K]>(id);
