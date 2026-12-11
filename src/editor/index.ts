@@ -13,6 +13,7 @@ import { deleteWithConfirmation } from '../shared/delete-action.js';
 import { confirmDialog } from '../shared/confirm-dialog.js';
 import { $ } from './elements.js';
 import { errorMessage } from '../shared/dom.js';
+import { maxCanvasHeight } from '../shared/canvas-limits.js';
 const params = new URLSearchParams(location.search);
 const controls = [
   'cropMode',
@@ -56,6 +57,7 @@ let area: Rect,
   autoFrame = 0;
 let pendingEdit = Promise.resolve();
 let editRevision = 0;
+let exportController: AbortController | undefined;
 function saveEdits() {
   if (!record || !area) return;
   const id = record.id;
@@ -98,6 +100,10 @@ function cropSet(x: number, y: number, w: number, h: number) {
   x = clamp(Math.round(x), 0, W - 1);
   y = clamp(Math.round(y), 0, H - 1);
   area = { x, y, w: clamp(Math.round(w), 1, W - x), h: clamp(Math.round(h), 1, H - y) };
+  const pngLimit = maxCanvasHeight(area.w);
+  const split = pngLimit > 0 && area.h > pngLimit;
+  $('png').textContent = split ? 'Download split PNGs' : 'Download PNG';
+  $('png').title = split ? 'Numbered PNG images in a ZIP file' : 'Cropped area at full resolution';
   for (const k of ['x', 'y', 'w', 'h'] as const) $(k).value = String(area[k]);
   const s = $('selection');
   s.style.left = (100 * x) / W + '%';
@@ -538,6 +544,9 @@ async function exportFile(type: 'png' | 'pdf') {
   const resumeEdges = !!edgeWorker;
   cancelSizes();
   busy = true;
+  const controller = new AbortController();
+  exportController = controller;
+  $('cancelExport').hidden = false;
   enable();
   const a = { ...area };
   const layout = $('layout').value as Layout,
@@ -546,27 +555,43 @@ async function exportFile(type: 'png' | 'pdf') {
   try {
     if (type === 'png') {
       status('Preparing PNG…');
-      download(await requestFile({ type: 'png', tiles, W, area: a }), 'png');
-    } else {
-      download(
-        await requestFile({ type: 'pdf', tiles, W, plan: validPlan(a, layout), quality }, m =>
-          status(`Preparing PDF page ${m.page} of ${m.pages}…`),
-        ),
-        'pdf',
+      const blob = await requestFile(
+        { type: 'png', tiles, W, area: a },
+        m => status(`Preparing PNG part ${m.page} of ${m.pages}…`),
+        controller.signal,
       );
+      controller.signal.throwIfAborted();
+      const split = blob.type === 'application/zip';
+      download(blob, split ? 'zip' : 'png');
+      status(split ? 'Split PNG download requested.' : 'PNG download requested.');
+    } else {
+      status('Preparing PDF…');
+      const blob = await requestFile(
+        { type: 'pdf', tiles, W, plan: validPlan(a, layout), quality },
+        m => status(`Preparing PDF page ${m.page} of ${m.pages}…`),
+        controller.signal,
+      );
+      controller.signal.throwIfAborted();
+      download(blob, 'pdf');
+      status('PDF download requested.');
     }
-    status(`${type.toUpperCase()} download requested.`);
   } catch (e) {
-    status(errorMessage(e), true);
+    if (controller.signal.aborted) status('Export canceled.');
+    else status(errorMessage(e), true);
   } finally {
+    const restoreFocus = document.activeElement === $('cancelExport');
+    exportController = undefined;
+    $('cancelExport').hidden = true;
     busy = false;
     enable();
+    if (restoreFocus) $(type).focus();
     if (resumeEdges && isRegionLayout($('layout').value)) findPages();
     else if (recalculate) scheduleSizes(true);
   }
 }
 $('png').onclick = () => exportFile('png');
 $('pdf').onclick = () => exportFile('pdf');
+$('cancelExport').onclick = () => exportController?.abort();
 $('delete').onclick = async () => {
   if (!record || busy || drag) return;
   const id = record.id;

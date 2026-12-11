@@ -1,4 +1,5 @@
 import type { Tile } from '../types/capture.js';
+import { maxCanvasHeight } from '../shared/canvas-limits.js';
 export async function raster(
   tiles: Tile[],
   W: number,
@@ -11,7 +12,7 @@ export async function raster(
 ) {
   const width = Math.max(1, Math.round(w * scale)),
     height = Math.max(1, Math.round(h * scale));
-  if (width > 32767 || height > 32767 || width * height > 80000000)
+  if (height > maxCanvasHeight(width))
     throw new Error('This image is too large for one canvas. Choose a smaller crop or multipage PDF.');
   const c = new OffscreenCanvas(width, height);
   // Lossless PDF reads 64-row bands; opt in before the context is created.

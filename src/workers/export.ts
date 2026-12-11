@@ -1,4 +1,4 @@
-import type { Tile } from '../types/capture.js';
+import type { Rect, Tile } from '../types/capture.js';
 import type { ExportRequest, ExportResponse, PagePlan, PDFPage, Quality } from '../types/export.js';
 import { errorMessage } from '../shared/dom.js';
 const scope = self as unknown as {
@@ -11,6 +11,8 @@ import { raster } from './raster.js';
 import { pageScale, encodeImage } from './image-encoding.js';
 import { findContentBlocks } from './content-blocks.js';
 import { findEdges } from './page-edges.js';
+import { maxCanvasHeight } from '../shared/canvas-limits.js';
+import { PngArchive } from './png-archive.js';
 async function sizes(tiles: Tile[], W: number, plan: PagePlan[], preferred: Quality) {
   const first = QUALITY_VALUES.includes(preferred) ? preferred : 'lossless';
   const order = [first, ...QUALITY_VALUES.filter(q => q !== first)],
@@ -68,6 +70,26 @@ async function exportPDF(tiles: Tile[], W: number, plan: PagePlan[], quality: Qu
   }
   scope.postMessage({ type: 'file', blob: buildImagePDF(pages) });
 }
+async function exportPNG(tiles: Tile[], W: number, area: Rect): Promise<Blob> {
+  const partHeight = maxCanvasHeight(area.w);
+  if (!partHeight) throw new Error('This image is too wide for PNG. Choose a narrower crop or export as PDF.');
+  const parts = Math.ceil(area.h / partHeight);
+  const archive = parts > 1 ? new PngArchive() : null;
+  for (let part = 0; part < parts; part++) {
+    const offset = part * partHeight;
+    if (archive) scope.postMessage({ type: 'exportProgress', page: part + 1, pages: parts });
+    const canvas = await raster(tiles, W, area.x, area.y + offset, area.w, Math.min(partHeight, area.h - offset));
+    try {
+      const blob = await canvas.convertToBlob({ type: 'image/png' });
+      if (!archive) return blob;
+      await archive.add(blob);
+    } finally {
+      canvas.width = canvas.height = 1;
+    }
+  }
+  if (!archive) throw new Error('The crop has no pixels to export.');
+  return archive.finish();
+}
 scope.onmessage = async ({ data: request }) => {
   try {
     const { type, tiles, W } = request;
@@ -94,16 +116,9 @@ scope.onmessage = async ({ data: request }) => {
           ),
         });
         break;
-      case 'png': {
-        const { area } = request;
-        const canvas = await raster(tiles, W, area.x, area.y, area.w, area.h);
-        try {
-          scope.postMessage({ type: 'file', blob: await canvas.convertToBlob({ type: 'image/png' }) });
-        } finally {
-          canvas.width = canvas.height = 1;
-        }
+      case 'png':
+        scope.postMessage({ type: 'file', blob: await exportPNG(tiles, W, request.area) });
         break;
-      }
       default:
         throw new Error('Unknown export request.');
     }

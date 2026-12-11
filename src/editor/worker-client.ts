@@ -6,13 +6,18 @@ export function createExportWorker(): ExportWorker {
 export function requestFile(
   request: ExportRequest,
   onProgress: (message: ExportProgress) => void = () => {},
+  signal?: AbortSignal,
 ): Promise<Blob> {
   return new Promise((resolve, reject) => {
+    signal?.throwIfAborted();
     const worker = createExportWorker();
     const finish = <T>(callback: (value: T) => void, value: T) => {
+      signal?.removeEventListener('abort', abort);
       worker.terminate();
       callback(value);
     };
+    const abort = () => finish(reject, signal?.reason);
+    signal?.addEventListener('abort', abort, { once: true });
     worker.onerror = event => finish(reject, new Error(event.message || 'Export failed.'));
     worker.onmessage = ({ data: message }) => {
       if (message.type === 'file') finish(resolve, message.blob);

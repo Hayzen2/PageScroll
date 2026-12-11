@@ -115,6 +115,23 @@ test.describe('loaded capture', () => {
     expect((await png).suggestedFilename()).toMatch(/\.png$/);
   });
 
+  test('cancels a pending export and allows another download', async ({ page }) => {
+    await page.evaluate(() => {
+      window.Worker = class extends Worker {
+        override postMessage(message: { type: string }) {
+          if (message.type !== 'pdf') super.postMessage(message);
+        }
+      };
+    });
+    await page.getByRole('combobox', { name: 'PDF pages' }).selectOption('a4');
+    await page.getByRole('button', { name: 'Download PDF' }).click();
+    await page.getByRole('button', { name: 'Cancel export' }).click();
+    await expect(page.locator('#status')).toHaveText('Export canceled.');
+    const png = page.waitForEvent('download');
+    await page.getByRole('button', { name: 'Download PNG' }).click();
+    expect((await png).suggestedFilename()).toMatch(/\.png$/);
+  });
+
   test('page tools keep their size; clearing pages offers A4 in the same place', async ({ page }) => {
     await expect(page.getByRole('combobox', { name: 'PDF pages' })).toHaveValue('document');
     const add = page.locator('#markPage');

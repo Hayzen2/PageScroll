@@ -110,4 +110,15 @@ test('worker returns exact PDF lengths for every quality and a PNG blob', async 
   );
   assert.ok(png);
   assert.equal(png.blob.type, 'image/png');
+  const split = (await send({ type: 'png', tiles, W: 100, area: { x: 0, y: 0, w: 100, h: 40000 } })).find(
+    m => m.type === 'file',
+  );
+  assert.ok(split);
+  assert.equal(split.blob.type, 'application/zip');
+  const archive = Buffer.from(await split.blob.arrayBuffer());
+  assert.equal(archive.readUInt32LE(0), 0x04034b50);
+  assert.equal(archive.readUInt32LE(archive.length - 22), 0x06054b50);
+  assert.equal(archive.readUInt16LE(archive.length - 12), 2);
+  assert.ok(archive.includes('part-001.png'));
+  assert.ok(archive.includes('part-002.png'));
 });
