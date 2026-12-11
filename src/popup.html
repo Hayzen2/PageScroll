@@ -70,16 +70,19 @@
           </div>
         </section>
       </div>
-      <div class="grid [&>*]:col-start-1 [&>*]:row-start-1">
+      <div class="grid min-h-24 [&>*]:col-start-1 [&>*]:row-start-1">
         <div class="grid grid-cols-2 gap-2" id="captureActions">
           <button class="btn btn-primary h-11 px-2" disabled id="start" type="button">Capture full page</button>
           <button class="btn btn-secondary h-11 px-2" disabled id="visible" type="button">Capture visible area</button>
+          <button class="btn btn-secondary col-span-2 h-11 px-2" disabled id="region" type="button">
+            Capture region
+          </button>
         </div>
-        <button class="btn btn-secondary h-11 w-full text-[15px]" hidden id="stop" type="button">
+        <button class="btn btn-secondary h-11 w-full self-center text-[15px]" hidden id="stop" type="button">
           <svg aria-hidden="true" class="icon" viewBox="0 0 24 24">
             <rect height="10" rx="1.5" width="10" x="7" y="7" />
           </svg>
-          Stop and save
+          <span id="stopLabel">Stop and save</span>
         </button>
       </div>
       <button class="btn btn-secondary w-full justify-between" disabled id="library" type="button">

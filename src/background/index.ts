@@ -1,4 +1,4 @@
-import type { CaptureFrame, Measurement, PageCommand, Rect } from '../types/capture.js';
+import type { CaptureFrame, CaptureRecord, Measurement, PageCommand, Rect } from '../types/capture.js';
 import type { CaptureJob, CaptureStatus, PopupRequest } from '../types/messages.js';
 import { errorMessage } from '../shared/dom.js';
 import { recoverDocumentPages } from '../shared/document-pages.js';
@@ -10,6 +10,7 @@ import { notifyCaptureSaved } from '../shared/capture-events.js';
 import { createCaptureBadge } from './capture-badge.js';
 import { startPageKeepAlive } from './page-keep-alive.js';
 import { captureStep, SCREENSHOT_TIMEOUT_MS } from './capture-step.js';
+import { captureRegion } from './region-capture.js';
 
 const CAPTURE_FRAME_LIMIT = 240;
 const CHECKPOINT_INTERVAL_MS = 5000;
@@ -28,7 +29,7 @@ function isPopupRequest(message: unknown): message is PopupRequest {
     message.type === 'status' ||
     message.type === 'stop' ||
     message.type === 'library' ||
-    ((message.type === 'start' || message.type === 'visible') &&
+    ((message.type === 'start' || message.type === 'visible' || message.type === 'region') &&
       'tabId' in message &&
       typeof message.tabId === 'number' &&
       Number.isInteger(message.tabId))
@@ -49,11 +50,24 @@ const status = (): CaptureStatus =>
         title: job.title,
       }
     : { running: false, notice };
-async function capture(tab: ChromeTab & { id: number }, initialDocumentId: string, visible: boolean) {
+async function capture(
+  tab: ChromeTab & { id: number },
+  initialDocumentId: string,
+  mode: 'start' | 'visible' | 'region',
+) {
   if (job) return;
+  const visible = mode === 'visible';
   notice = '';
   const interrupt = new AbortController();
-  job = { phase: 'capturing', stopRequested: false, percent: 0, screens: 0, title: tab.title || 'Web page', interrupt };
+  const currentJob: CaptureJob & { interrupt: AbortController } = {
+    phase: mode === 'region' ? 'selecting' : 'capturing',
+    stopRequested: false,
+    percent: 0,
+    screens: 0,
+    title: tab.title || 'Web page',
+    interrupt,
+  };
+  job = currentJob;
   const id = crypto.randomUUID();
   const identity = { id, created: Date.now(), title: tab.title || 'Web page', url: tab.url || '' };
   const issuedAt = performance.timeOrigin + performance.now();
@@ -115,6 +129,39 @@ async function capture(tab: ChromeTab & { id: number }, initialDocumentId: strin
   };
   const closeSession = () =>
     captureStep(async () => session?.close(), 5000, 'Chrome did not end the capture session.').catch(() => {});
+  const screenshot = () =>
+    captureStep(
+      () => session!.screenshot(),
+      SCREENSHOT_TIMEOUT_MS,
+      'Chrome did not return a screenshot within 3 minutes. Retry.',
+      interrupt.signal,
+    );
+  const saveAndOpen = async (record: CaptureRecord) => {
+    await saveCapture(record);
+    // Background completion stays silent if the user has switched tabs.
+    // An explicit stop with collected frames opens the saved capture in the current window.
+    notice = record.warning ? 'Capture saved. Review it in the library.' : 'Capture saved to library.';
+    notifyCaptureSaved();
+    await badge('✓');
+    await closeSession();
+    session = undefined;
+    try {
+      const url = chrome.runtime.getURL('editor.html?id=' + encodeURIComponent(id));
+      if (currentJob.stopRequested) {
+        await chrome.tabs.create({ url, active: true });
+        await badge('');
+      } else {
+        const window = await chrome.windows.getLastFocused();
+        const [active] = await chrome.tabs.query({ active: true, windowId: tab.windowId });
+        if (!switched && window.focused && window.id === tab.windowId && active?.id === tab.id) {
+          await chrome.tabs.create({ url, active: true, windowId: tab.windowId });
+          await badge('');
+        }
+      }
+    } catch {
+      /* Capture is saved; library remains available. */
+    }
+  };
   try {
     await chrome.action.setBadgeBackgroundColor({ color: '#a5573f' }).catch(() => {});
     await badge('…');
@@ -130,6 +177,24 @@ async function capture(tab: ChromeTab & { id: number }, initialDocumentId: strin
       interrupt.signal,
     );
     interrupt.signal.throwIfAborted();
+    if (mode === 'region') {
+      // Attach before selection so the debugger banner's resize happens before the user draws.
+      const frame = await captureRegion(tab.id, documentId, id, interrupt.signal, screenshot, () => {
+        currentJob.phase = 'capturing';
+      });
+      interrupt.signal.throwIfAborted();
+      if (!frame) {
+        notice = 'Region selection canceled.';
+        await badge('');
+        return;
+      }
+      currentJob.phase = 'finishing';
+      currentJob.screens = 1;
+      currentJob.percent = 100;
+      capturedAny = true;
+      await saveAndOpen({ ...identity, width: frame.w, height: frame.h, kind: frame.kind, frames: [frame] });
+      return;
+    }
     const measure = visible ? 'viewport' : 'measure';
     started = !visible;
     let m = await run(visible ? 'viewport' : 'init');
@@ -193,12 +258,7 @@ async function capture(tab: ChromeTab & { id: number }, initialDocumentId: strin
         }
         if (before.y > covered) throw new Error('The viewer skipped part of the page. Retry.');
         if (before.y + before.h <= covered) throw new Error('The capture area stopped advancing. Retry.');
-        const blob = await captureStep(
-          () => session!.screenshot(),
-          SCREENSHOT_TIMEOUT_MS,
-          'Chrome did not return a screenshot within 3 minutes. Retry.',
-          interrupt.signal,
-        );
+        const blob = await screenshot();
         const after = await run(measure);
         if (checkFrame(before, after)) {
           m = after;
@@ -301,7 +361,7 @@ async function capture(tab: ChromeTab & { id: number }, initialDocumentId: strin
       }
     }
     started = false;
-    await saveCapture({
+    await saveAndOpen({
       ...identity,
       width: base.w,
       height,
@@ -310,30 +370,6 @@ async function capture(tab: ChromeTab & { id: number }, initialDocumentId: strin
       docPages,
       kind: base.kind,
     });
-    // Save before opening any UI. Normal background completion is silent;
-    // an explicit stop opens the saved capture even if the user switched tabs.
-    notice = warning ? 'Capture saved. Review it in the library.' : 'Capture saved to library.';
-    notifyCaptureSaved();
-    await badge('✓');
-    await closeSession();
-    session = undefined;
-    try {
-      const url = chrome.runtime.getURL('editor.html?id=' + encodeURIComponent(id));
-      if (job.stopRequested) {
-        // With no windowId, Chrome opens the editor in the current browser window.
-        await chrome.tabs.create({ url, active: true });
-        await badge('');
-      } else {
-        const window = await chrome.windows.getLastFocused();
-        const [active] = await chrome.tabs.query({ active: true, windowId: tab.windowId });
-        if (!switched && window.focused && window.id === tab.windowId && active?.id === tab.id) {
-          await chrome.tabs.create({ url, active: true, windowId: tab.windowId });
-          await badge('');
-        }
-      }
-    } catch {
-      /* Capture is saved; library remains available. */
-    }
   } catch (error) {
     if (started) {
       try {
@@ -370,7 +406,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
   (async (): Promise<CaptureStatus | { opened: true }> => {
     if (message.type === 'status') return status();
     if (message.type === 'stop') {
-      if (job && job.phase === 'capturing') {
+      if (job && job.phase !== 'finishing') {
         job.stopRequested = true;
         job.interrupt.abort(new Error('Capture stopped.'));
       }
@@ -390,7 +426,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
     const [probe] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: () => true });
     if (!probe?.documentId || probe.result !== true) throw new Error('Cannot access the original document.');
     if (job) throw new Error('A capture is already running.');
-    void capture({ ...tab, id: tab.id }, probe.documentId, message.type === 'visible');
+    void capture({ ...tab, id: tab.id }, probe.documentId, message.type);
     return status();
   })().then(
     data => respond({ ok: true, ...data }),

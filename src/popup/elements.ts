@@ -11,8 +11,10 @@ interface Elements {
   source: HTMLSpanElement;
   start: HTMLButtonElement;
   visible: HTMLButtonElement;
+  region: HTMLButtonElement;
   captureActions: HTMLDivElement;
   stop: HTMLButtonElement;
+  stopLabel: HTMLSpanElement;
   library: HTMLButtonElement;
   hint: HTMLOutputElement;
 }

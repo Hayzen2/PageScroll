@@ -38,6 +38,7 @@ function showTarget() {
 function render(s: CaptureStatus) {
   current = s;
   const running = s.running,
+    selecting = s.phase === 'selecting',
     finishing = s.phase === 'finishing',
     stopping = s.stopRequested;
   $('progress').hidden = !running;
@@ -45,12 +46,20 @@ function render(s: CaptureStatus) {
   $('captureActions').hidden = running;
   $('start').disabled = busy || !capturable();
   $('visible').disabled = $('start').disabled;
+  $('region').disabled = $('start').disabled;
   $('captureActions').setAttribute('aria-busy', String(busy && !running));
   $('library').disabled = busy;
   $('stop').hidden = !running;
   $('stop').disabled = busy || finishing || !!stopping;
+  $('stopLabel').textContent = selecting ? 'Cancel selection' : 'Stop and save';
   if (running) {
-    $('phase').textContent = finishing ? 'Saving capture…' : stopping ? 'Stopping capture…' : 'Capturing page…';
+    $('phase').textContent = finishing
+      ? 'Saving capture…'
+      : stopping
+        ? 'Stopping capture…'
+        : selecting
+          ? 'Selecting region…'
+          : 'Capturing page…';
     const percent = Math.max(0, Math.min(100, s.percent || 0));
     $('bar').style.transform = `scaleX(${percent / 100})`;
     $('bar').parentElement?.setAttribute('aria-valuenow', String(percent));
@@ -58,7 +67,7 @@ function render(s: CaptureStatus) {
     $('screens').textContent = `${s.screens || 0} ${(s.screens || 0) === 1 ? 'screen' : 'screens'}`;
     $('source').textContent = s.title ? displayTitle(s.title) : '';
     $('source').title = $('source').textContent || '';
-    hint('You can switch tabs while PageScroll captures.');
+    hint(selecting ? 'Drag on the page, or press Esc to cancel.' : 'You can switch tabs while PageScroll captures.');
   } else hint(s.notice || (capturable() ? '' : 'Open a regular website or local file, then try again.'));
 }
 async function refresh() {
@@ -80,7 +89,7 @@ async function act(type: PopupRequest['type']) {
   version++;
   if (current) render(current);
   try {
-    const capture = type === 'start' || type === 'visible';
+    const capture = type === 'start' || type === 'visible' || type === 'region';
     if (capture && tab?.id === undefined) throw new Error('No active tab.');
     const s = await send(capture ? { type, tabId: tab!.id! } : { type });
     if (capture || type === 'library') {
@@ -99,6 +108,7 @@ async function act(type: PopupRequest['type']) {
 }
 $('start').onclick = () => act('start');
 $('visible').onclick = () => act('visible');
+$('region').onclick = () => act('region');
 $('stop').onclick = () => act('stop');
 $('library').onclick = () => act('library');
 (async () => {

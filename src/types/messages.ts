@@ -1,5 +1,5 @@
 export interface CaptureJob {
-  phase: 'capturing' | 'finishing';
+  phase: 'selecting' | 'capturing' | 'finishing';
   stopRequested: boolean;
   percent: number;
   screens: number;
@@ -17,5 +17,5 @@ export type CaptureStatus =
     }
   | ({ running: true } & CaptureJob);
 export type PopupRequest =
-  { type: 'start' | 'visible'; tabId: number } | { type: 'status' } | { type: 'stop' } | { type: 'library' };
+  { type: 'start' | 'visible' | 'region'; tabId: number } | { type: 'status' } | { type: 'stop' } | { type: 'library' };
 export type PopupResponse = { ok: false; error: string } | ({ ok: true } & (CaptureStatus | { opened: true }));

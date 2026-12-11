@@ -12,6 +12,7 @@ Capture full webpages, crop what you need, and export to PDF or PNG. PageScroll 
 
 - Full-page scrolling capture, including internal scroll areas and Google Docs.
 - Visible-area capture for a single screen at the current scroll position.
+- Region capture for saving a selected rectangle directly from the page.
 - Capture while browsing other tabs; stop to save and open the captured portion.
 - Recover partial captures from periodically saved frames when a browser or extension restart interrupts capture.
 - Crop, zoom, and detect or manually select document pages.
@@ -38,8 +39,8 @@ npm run build
 
 1. Open `chrome://extensions/` and enable **Developer mode**.
 2. Click **Load unpacked** and select the generated `dist/` folder.
-3. Pin PageScroll, open a webpage, and choose **Capture page**. You can switch tabs during capture.
-4. When the capture finishes, open **View library** if you are on another tab. The toolbar shows a check mark for up to 10 seconds when it is saved. To stop early, use **Stop capture** or **Cancel** in Chrome’s debugging banner. Both open the saved portion in the editor, even from another tab, if at least one screenshot was collected.
+3. Pin PageScroll, open a webpage, and choose **Capture full page**, **Capture visible area**, or **Capture region**. For region capture, drag over the area to save or press Esc to cancel.
+4. When the capture finishes, choose **Open library** if you are on another tab. The toolbar shows a check mark for up to 10 seconds when it is saved. To stop a scrolling capture early, use **Stop and save** or **Cancel** in Chrome’s debugging banner. Both open the saved portion in the editor, even from another tab, if at least one screenshot was collected.
 
 If you already have a built extension, load the extracted folder containing `manifest.json` instead. No Node.js installation is needed.
 

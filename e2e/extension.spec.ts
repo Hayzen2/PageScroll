@@ -115,8 +115,14 @@ test('recovers and exports a real capture after restarting Chromium', async ({ b
       running: true,
       phase: 'capturing',
     });
-    // Leave the job running. Relaunch the browser process with the same on-disk profile.
-    await context.close();
+    // Crash this test browser so a graceful debugger detach cannot finish the job.
+    const inspector = await context.browser()!.newBrowserCDPSession();
+    await Promise.all([
+      context.waitForEvent('close'),
+      inspector.send('Browser.crash').catch(error => {
+        if (!/closed|disconnected/i.test(String(error))) throw error;
+      }),
+    ]);
     context = await launch();
     const library = await context.newPage();
     await library.goto(origin + '/library.html');
