@@ -33,6 +33,8 @@ for (const scenario of scenarios)
       restored = false,
       navigated = false;
     let saved: CaptureRecord | undefined;
+    const checkpoints = new Map<string, CaptureRecord>();
+    let checkpointFrames = 0;
     const screenshots: number[] = [],
       badges: string[] = [],
       created: string[] = [];
@@ -83,11 +85,23 @@ for (const scenario of scenarios)
               transaction() {
                 const tx = {
                   oncomplete: () => {},
-                  objectStore: () => ({
+                  objectStore: (store: string) => ({
                     put(record: CaptureRecord) {
-                      saved = record;
+                      if (store === 'capture-checkpoints') checkpoints.set(record.id, structuredClone(record));
+                      else saved = record;
                       turn(() => tx.oncomplete());
                       return { result: record.id };
+                    },
+                    delete(id: string) {
+                      if (store === 'capture-checkpoints') checkpoints.delete(id);
+                    },
+                    openCursor() {
+                      const request = { result: null, onsuccess: () => {} };
+                      turn(() => {
+                        request.onsuccess();
+                        turn(() => tx.oncomplete());
+                      });
+                      return request;
                     },
                   }),
                 };
@@ -217,6 +231,7 @@ for (const scenario of scenarios)
               }
             });
           if (scenario === 'normal' && screenshots.length === 2) {
+            checkpointFrames = [...checkpoints.values()][0]?.frames.length ?? 0;
             for (const listener of updates) listener(sourceId, { status: 'loading' });
           }
           if (screenshots.length === 1) {
@@ -314,6 +329,10 @@ for (const scenario of scenarios)
         assert.equal(detachCount, 1);
         assert.equal(badges.at(-1), '✓');
         assert.deepEqual(created, []);
+        if (scenario === 'normal') {
+          assert.equal(checkpointFrames, 1, 'the first frame was committed before the second screenshot');
+          assert.equal(checkpoints.size, 0, 'the final record replaced the checkpoint');
+        }
       } else if (scenario === 'viewport-height-change') {
         assert.equal(saved?.height, 1400);
         assert.equal(saved?.warning, '');

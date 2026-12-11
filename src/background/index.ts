@@ -2,7 +2,7 @@ import type { CaptureFrame, Measurement, PageCommand, Rect } from '../types/capt
 import type { CaptureJob, CaptureStatus, PopupRequest } from '../types/messages.js';
 import { errorMessage } from '../shared/dom.js';
 import { recoverDocumentPages } from '../shared/document-pages.js';
-import { saveCapture } from '../shared/storage.js';
+import { recoverCaptureCheckpoints, saveCapture, saveCaptureCheckpoint } from '../shared/storage.js';
 import { pageCommand } from './page-command.js';
 import { openScreenshotSession } from './tab-screenshot.js';
 import type { ScreenshotSession } from './tab-screenshot.js';
@@ -12,9 +12,16 @@ import { startPageKeepAlive } from './page-keep-alive.js';
 import { captureStep, SCREENSHOT_TIMEOUT_MS } from './capture-step.js';
 
 const CAPTURE_FRAME_LIMIT = 240;
+const CHECKPOINT_INTERVAL_MS = 5000;
+const CHECKPOINT_FRAME_INTERVAL = 8;
 const { set: badge } = createCaptureBadge(chrome.action);
 // Clear a stale badge if the service worker was interrupted and restarted.
 void badge('');
+const recovery = recoverCaptureCheckpoints()
+  .then(count => {
+    if (count) notifyCaptureSaved();
+  })
+  .catch(() => {});
 function isPopupRequest(message: unknown): message is PopupRequest {
   if (!message || typeof message !== 'object' || !('type' in message)) return false;
   return (
@@ -48,6 +55,7 @@ async function capture(tab: ChromeTab & { id: number }, initialDocumentId: strin
   const interrupt = new AbortController();
   job = { phase: 'capturing', stopRequested: false, percent: 0, screens: 0, title: tab.title || 'Web page', interrupt };
   const id = crypto.randomUUID();
+  const identity = { id, created: Date.now(), title: tab.title || 'Web page', url: tab.url || '' };
   const issuedAt = performance.timeOrigin + performance.now();
   const documentId = initialDocumentId;
   let started = false,
@@ -144,6 +152,8 @@ async function capture(tab: ChromeTab & { id: number }, initialDocumentId: strin
       warning = '',
       resizeRetries = 0,
       lastFrameRevision = viewportRevision;
+    let checkpointAt = 0;
+    let checkpointFrames = 0;
     const sameRect = (a: Measurement, b: Measurement) =>
       (['w', 'h', 'left', 'top', 'innerW', 'innerH'] as const).every(k => a[k] === b[k]);
     const viewportHeightChanged = (before: Measurement, after: Measurement) =>
@@ -201,6 +211,27 @@ async function capture(tab: ChromeTab & { id: number }, initialDocumentId: strin
         capturedAny = true;
         covered = Math.max(covered, before.y + before.h);
         m = after;
+        const now = performance.now();
+        if (
+          !visible &&
+          (!checkpointFrames ||
+            frames.length - checkpointFrames >= CHECKPOINT_FRAME_INTERVAL ||
+            now - checkpointAt >= CHECKPOINT_INTERVAL_MS)
+        ) {
+          checkpointFrames = frames.length;
+          checkpointAt = now;
+          try {
+            await saveCaptureCheckpoint({
+              ...identity,
+              width: base.w,
+              height: Math.min(covered, m.total),
+              frames,
+              kind: base.kind,
+            });
+          } catch {
+            // A failed checkpoint leaves the previous one intact. Try again at the next interval.
+          }
+        }
         job.screens = frames.length;
         job.percent = Math.min(99, Math.round((100 * covered) / Math.max(m.total, covered)));
         await badge(`${job.percent}%`);
@@ -271,10 +302,7 @@ async function capture(tab: ChromeTab & { id: number }, initialDocumentId: strin
     }
     started = false;
     await saveCapture({
-      id,
-      created: Date.now(),
-      title: tab.title || 'Web page',
-      url: tab.url || '',
+      ...identity,
       width: base.w,
       height,
       frames,
@@ -333,8 +361,12 @@ async function capture(tab: ChromeTab & { id: number }, initialDocumentId: strin
 const popupURL = chrome.runtime.getURL('popup.html');
 const libraryURL = chrome.runtime.getURL('library.html');
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
-  if (sender.id !== chrome.runtime.id || sender.url !== popupURL) return;
-  if (!isPopupRequest(message)) return;
+  if (sender.id !== chrome.runtime.id || !isPopupRequest(message)) return;
+  if (sender.url === libraryURL && message.type === 'status') {
+    void recovery.then(() => respond({ ok: true, ...status() }));
+    return true;
+  }
+  if (sender.url !== popupURL) return;
   (async (): Promise<CaptureStatus | { opened: true }> => {
     if (message.type === 'status') return status();
     if (message.type === 'stop') {
@@ -348,6 +380,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
       await chrome.tabs.create({ url: libraryURL, active: true });
       return { opened: true };
     }
+    await recovery;
     if (job) throw new Error('A capture is already running. Stop it first.');
     if (!Number.isInteger(message.tabId)) throw new Error('No active page found.');
     const tab = await chrome.tabs.get(message.tabId);

@@ -251,4 +251,5 @@ if (new URLSearchParams(location.search).get('deleted') === '1') {
   note('Capture deleted.');
   history.replaceState(null, '', 'library.html');
 }
-refresh();
+// Waking the background worker lets it recover abandoned captures before the first read.
+void chrome.runtime.sendMessage({ type: 'status' }).then(refresh, refresh);

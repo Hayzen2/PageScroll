@@ -13,6 +13,7 @@ Capture full webpages, crop what you need, and export to PDF or PNG. PageScroll 
 - Full-page scrolling capture, including internal scroll areas and Google Docs.
 - Visible-area capture for a single screen at the current scroll position.
 - Capture while browsing other tabs; stop to save and open the captured portion.
+- Recover partial captures from periodically saved frames when a browser or extension restart interrupts capture.
 - Crop, zoom, and detect or manually select document pages.
 - Export as PNG or PDF (original paper pages, content blocks, A4, Letter, or one long page).
 - Cancel an export in progress. Tall PNG exports download as a ZIP of numbered, full-resolution parts.

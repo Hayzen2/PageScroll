@@ -119,7 +119,7 @@ export async function seed(page: Page, captures: SeedCapture[]) {
   await page.evaluate(async items => {
     const open = () =>
       new Promise<IDBDatabase>((resolve, reject) => {
-        const req = window.__pw.realOpen.call(indexedDB, 'pagescroll-local-v1', 1);
+        const req = window.__pw.realOpen.call(indexedDB, 'pagescroll-local-v1');
         req.onupgradeneeded = () => req.result.createObjectStore('captures', { keyPath: 'id' });
         req.onsuccess = () => resolve(req.result);
         req.onerror = () => reject(req.error);

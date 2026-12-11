@@ -1,20 +1,33 @@
 import type { CaptureEdits, CaptureRecord, CaptureSummary } from '../types/capture.js';
 /* Shared local capture storage. No network access is used. */
 export const DB_NAME = 'pagescroll-local-v1';
+const CAPTURES = 'captures';
+const CHECKPOINTS = 'capture-checkpoints';
 function openDB(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB_NAME, 1);
-    req.onupgradeneeded = () => req.result.createObjectStore('captures', { keyPath: 'id' });
-    req.onsuccess = () => resolve(req.result);
+    const req = indexedDB.open(DB_NAME, 2);
+    req.onupgradeneeded = () => {
+      if (!req.result.objectStoreNames.contains(CAPTURES)) req.result.createObjectStore(CAPTURES, { keyPath: 'id' });
+      req.result.createObjectStore(CHECKPOINTS, { keyPath: 'id' });
+    };
+    req.onsuccess = () => {
+      const db = req.result;
+      db.onversionchange = () => db.close();
+      resolve(db);
+    };
     req.onerror = () => reject(req.error);
   });
 }
-async function dbRequest<T>(mode: IDBTransactionMode, operation: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> {
+async function dbRequest<T>(
+  mode: IDBTransactionMode,
+  operation: (store: IDBObjectStore, tx: IDBTransaction) => IDBRequest<T>,
+  stores = [CAPTURES],
+): Promise<T> {
   const db = await openDB();
   try {
     return await new Promise((resolve, reject) => {
-      const tx = db.transaction('captures', mode);
-      const req = operation(tx.objectStore('captures'));
+      const tx = db.transaction(stores, mode);
+      const req = operation(tx.objectStore(stores[0]), tx);
       tx.oncomplete = () => resolve(req.result);
       tx.onabort = tx.onerror = () => reject(tx.error || req?.error || new Error('Storage failed'));
     });
@@ -24,7 +37,41 @@ async function dbRequest<T>(mode: IDBTransactionMode, operation: (store: IDBObje
 }
 export const getCapture = (id: string | null) =>
   id === null ? Promise.resolve(undefined) : dbRequest<CaptureRecord | undefined>('readonly', s => s.get(id));
-export const saveCapture = (record: CaptureRecord) => dbRequest('readwrite', s => s.put(record));
+export const saveCapture = (record: CaptureRecord) =>
+  dbRequest(
+    'readwrite',
+    (store, tx) => {
+      tx.objectStore(CHECKPOINTS).delete(record.id);
+      return store.put(record);
+    },
+    [CAPTURES, CHECKPOINTS],
+  );
+export const saveCaptureCheckpoint = (record: CaptureRecord) =>
+  dbRequest('readwrite', store => store.put(record), [CHECKPOINTS]);
+
+/** Only the background worker's startup path may promote abandoned checkpoints. */
+export async function recoverCaptureCheckpoints() {
+  let count = 0;
+  await dbRequest(
+    'readwrite',
+    (store, tx) => {
+      const request = store.openCursor();
+      const captures = tx.objectStore(CAPTURES);
+      request.onsuccess = () => {
+        const cursor = request.result;
+        if (!cursor) return;
+        const record = cursor.value as CaptureRecord;
+        captures.put({ ...record, warning: 'Recovered a partial capture after an interruption.' });
+        cursor.delete();
+        cursor.continue();
+        count++;
+      };
+      return request;
+    },
+    [CHECKPOINTS, CAPTURES],
+  );
+  return count;
+}
 export async function saveCaptureEdits(id: string, edits: CaptureEdits): Promise<boolean> {
   const record = await dbRequest<CaptureRecord | undefined>('readwrite', store => {
     const request = store.get(id) as IDBRequest<CaptureRecord | undefined>;
@@ -43,8 +90,8 @@ export async function listCaptures(): Promise<CaptureSummary[]> {
   try {
     return await new Promise((resolve, reject) => {
       const items: CaptureSummary[] = [],
-        tx = db.transaction('captures', 'readonly'),
-        req = tx.objectStore('captures').openCursor();
+        tx = db.transaction(CAPTURES, 'readonly'),
+        req = tx.objectStore(CAPTURES).openCursor();
       req.onsuccess = () => {
         const c = req.result;
         if (!c) return;
@@ -79,8 +126,8 @@ export async function deleteCaptures(ids: readonly string[]): Promise<void> {
   const db = await openDB();
   try {
     await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction('captures', 'readwrite');
-      const store = tx.objectStore('captures');
+      const tx = db.transaction(CAPTURES, 'readwrite');
+      const store = tx.objectStore(CAPTURES);
       for (const id of ids) store.delete(id);
       tx.oncomplete = () => resolve();
       tx.onabort = tx.onerror = () => reject(tx.error || new Error('Storage failed'));

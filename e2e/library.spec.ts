@@ -1,7 +1,34 @@
 import type { Page } from '@playwright/test';
+import type * as Storage from '../src/shared/storage.js';
 import { test, expect, seed, sample, cls, expectNoHorizontalOverflow } from './fixtures.js';
 
 const cards = (page: Page) => page.locator('#items > article');
+
+test('recovers a checkpoint once and keeps the existing library', async ({ page, open }) => {
+  await open('popup.html');
+  await seed(page, [sample[0]]);
+  const counts = await page.evaluate(async () => {
+    const storage = (await import(new URL('/shared/storage.js', location.href).href)) as typeof Storage;
+    const source = (await storage.getCapture('a'))!;
+    await storage.saveCaptureCheckpoint({
+      ...source,
+      id: 'checkpoint',
+      title: 'Recovered screenshot',
+      height: source.frames[0].h,
+      frames: source.frames.slice(0, 1),
+    });
+    const before = (await storage.listCaptures()).length;
+    const first = await storage.recoverCaptureCheckpoints();
+    const second = await storage.recoverCaptureCheckpoints();
+    return [before, first, second];
+  });
+  expect(counts).toEqual([1, 1, 0]);
+  await page.goto('library.html');
+  await expect(cards(page)).toHaveCount(2);
+  await page.getByRole('link', { name: 'Recovered screenshot' }).click();
+  await expect(page.locator('#warningText')).toContainText('Recovered');
+  await expect(page.locator('#dimensions')).toContainText('1 screen');
+});
 
 test.describe('slow storage', () => {
   test.use({ harness: { dbDelay: 1200 } });
