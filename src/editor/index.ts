@@ -13,6 +13,7 @@ import { captureWarning } from '../shared/capture-warning.js';
 import { createSizeController } from './size-controller.js';
 import { setStatusText } from './progress-view.js';
 import { getCapture, deleteCapture, saveCaptureEdits } from '../shared/storage.js';
+import { notifyRedactionsChanged, subscribeRedactionsChanged } from '../shared/capture-events.js';
 import { pdfPlan, documentPlan, isRegionLayout } from '../shared/pagination.js';
 import { clamp, displayTitle } from '../shared/format.js';
 import { createExportWorker, requestFile } from './worker-client.js';
@@ -70,9 +71,32 @@ let area: Rect,
   autoFrame = 0;
 let pendingEdit = Promise.resolve();
 let editRevision = 0;
+let redactionSaveFailed = false;
 let exportController: AbortController | undefined;
 const redactionInputs = { x: 'redactionX', y: 'redactionY', w: 'redactionW', h: 'redactionH' } as const;
 const coordinateKeys = ['x', 'y', 'w', 'h'] as const;
+function sameRedactions(first: Redaction[], second: Redaction[]) {
+  return (
+    first.length === second.length &&
+    first.every((box, i) => box.id === second[i].id && coordinateKeys.every(key => box[key] === second[i][key]))
+  );
+}
+function applySavedRedactions(saved: Redaction[]) {
+  if (sameRedactions(saved, redactions)) return;
+  redactions = saved;
+  refreshRedactions();
+}
+async function loadSavedRedactions(id: string) {
+  const current = await getCapture(id);
+  if (!current) throw new Error('This capture was deleted.');
+  return current.edits?.redactions ?? [];
+}
+async function syncRedactions(id: string) {
+  const revision = editRevision;
+  await pendingEdit;
+  const saved = await loadSavedRedactions(id);
+  if (!redactionSaveFailed && revision === editRevision) applySavedRedactions(saved);
+}
 function saveEdits(change?: RedactionChange) {
   if (!record || !area) return;
   const id = record.id;
@@ -88,19 +112,16 @@ function saveEdits(change?: RedactionChange) {
     if (revision !== editRevision && !change) return;
     try {
       const saved = await saveCaptureEdits(id, edits, change);
+      if (saved && change) notifyRedactionsChanged(id);
       if (revision !== editRevision) return;
-      if (
-        saved &&
-        (saved.length !== redactions.length ||
-          saved.some(
-            (box, i) => box.id !== redactions[i]?.id || coordinateKeys.some(key => box[key] !== redactions[i]?.[key]),
-          ))
-      ) {
-        redactions = saved;
-        refreshRedactions();
-      }
-      $('editsStatus').textContent = saved ? 'Edits saved.' : 'Capture was deleted.';
+      if (saved && !redactionSaveFailed) applySavedRedactions(saved);
+      $('editsStatus').textContent = !saved
+        ? 'Capture was deleted.'
+        : redactionSaveFailed
+          ? 'Could not save all redactions.'
+          : 'Edits saved.';
     } catch {
+      if (change) redactionSaveFailed = true;
       if (revision === editRevision) $('editsStatus').textContent = 'Could not save edits.';
     }
   });
@@ -283,6 +304,11 @@ async function init() {
   $('preview').hidden = false;
   const crop = edits?.crop ?? { x: 0, y: 0, w: W, h: H };
   cropSet(crop.x, crop.y, crop.w, crop.h);
+  const id = record.id;
+  const refreshMasks = () => void syncRedactions(id).catch(() => {});
+  const unsubscribe = subscribeRedactionsChanged(id, refreshMasks);
+  window.addEventListener('pagehide', unsubscribe, { once: true });
+  refreshMasks();
   enable();
   status('Ready to crop or download.');
   if (isRegionLayout($('layout').value) && !docRects.length && pageSource !== 'Manual') findPages();
@@ -698,23 +724,30 @@ function download(blob: Blob, ext: string) {
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
-async function renderExport(type: 'png' | 'pdf', area: Rect, signal: AbortSignal) {
+async function renderExport(id: string, type: 'png' | 'pdf', area: Rect, signal: AbortSignal) {
   await pendingEdit;
   signal.throwIfAborted();
-  if (type === 'pdf') {
-    status('Preparing PDF…');
-    return requestFile(
-      { type, tiles, W, redactions, plan: validPlan(area, $('layout').value as Layout), quality: selectedQuality() },
-      m => status(`Preparing PDF page ${m.page} of ${m.pages}…`),
-      signal,
-    );
-  }
-  status('Preparing PNG…');
-  return requestFile(
-    { type, tiles, W, redactions, area },
-    m => status(`Preparing PNG part ${m.page} of ${m.pages}…`),
+  if (redactionSaveFailed) throw new Error('Some redactions could not be saved. Reopen the capture and review them.');
+  const masks = await loadSavedRedactions(id);
+  signal.throwIfAborted();
+  applySavedRedactions(masks);
+  const label = type.toUpperCase();
+  status(`Preparing ${label}…`);
+  const source = { tiles, W, redactions: masks };
+  const file = await requestFile(
+    type === 'pdf'
+      ? { ...source, type, plan: validPlan(area, $('layout').value as Layout), quality: selectedQuality() }
+      : { ...source, type, area },
+    m => status(`Preparing ${label} ${type === 'pdf' ? 'page' : 'part'} ${m.page} of ${m.pages}…`),
     signal,
   );
+  const latest = await loadSavedRedactions(id);
+  signal.throwIfAborted();
+  if (!sameRedactions(masks, latest)) {
+    applySavedRedactions(latest);
+    throw new Error('Redactions changed during export. Review them and try again.');
+  }
+  return file;
 }
 async function writeClipboardPNG(image: Promise<Blob>) {
   await navigator.clipboard.write([new ClipboardItem({ 'image/png': image })]);
@@ -734,7 +767,7 @@ async function exportFile(action: 'png' | 'pdf' | 'copyPng') {
   stopEdges();
   try {
     const type = action === 'pdf' ? 'pdf' : 'png';
-    const file = renderExport(type, { ...area }, controller.signal);
+    const file = renderExport(record.id, type, { ...area }, controller.signal);
     if (action === 'copyPng') {
       const image = file.then(blob => {
         controller.signal.throwIfAborted();

@@ -214,6 +214,17 @@ test.describe('loaded capture', () => {
     const staleEditor = await page.context().newPage();
     await staleEditor.goto(page.url());
     await expect(staleEditor.locator('#preview')).toBeVisible();
+    const offlineEditor = await page.context().newPage();
+    await offlineEditor.addInitScript(() => {
+      window.BroadcastChannel = class extends BroadcastChannel {
+        constructor(name: string) {
+          super(name);
+          this.close();
+        }
+      };
+    });
+    await offlineEditor.goto(page.url());
+    await expect(offlineEditor.locator('#preview')).toBeVisible();
     await page.bringToFront();
     await page.getByRole('button', { name: 'Redact', exact: true }).click();
     const preview = page.locator('#preview');
@@ -226,14 +237,16 @@ test.describe('loaded capture', () => {
     await page.mouse.up();
     await expect(page.locator('#redactionBoxes > *')).toHaveCount(1);
     await expect(page.getByText('Edits saved.')).toBeVisible();
+    await expect(staleEditor.locator('#redactionBoxes > *')).toHaveCount(1);
     await staleEditor.getByRole('combobox', { name: 'PDF pages' }).selectOption('letter');
     await expect(staleEditor.getByText('Edits saved.')).toBeVisible();
     await staleEditor.close();
     await page.reload();
     await expect(page.locator('#redactionBoxes > *')).toHaveCount(1);
-    const png = page.waitForEvent('download');
-    await page.getByRole('button', { name: 'Download PNG' }).click();
+    const png = offlineEditor.waitForEvent('download');
+    await offlineEditor.getByRole('button', { name: 'Download PNG' }).click();
     const pngBytes = await readFile(await (await png).path());
+    await offlineEditor.close();
     const pngPixels = await page.evaluate(
       async bytes => {
         const image = await createImageBitmap(new Blob([new Uint8Array(bytes)], { type: 'image/png' }));
