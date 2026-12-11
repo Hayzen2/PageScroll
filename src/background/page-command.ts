@@ -6,6 +6,20 @@ export async function pageCommand(
   target = 0,
   issuedAt = 0,
 ): Promise<Measurement | true> {
+  if (command === 'viewport') {
+    return {
+      left: 0,
+      top: 0,
+      w: innerWidth,
+      h: innerHeight,
+      y: 0,
+      innerW: innerWidth,
+      innerH: innerHeight,
+      total: innerHeight,
+      totalW: innerWidth,
+      kind: 'Visible area',
+    };
+  }
   interface PageState {
     token: string;
     el: Element | null;

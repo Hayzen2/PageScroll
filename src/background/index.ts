@@ -21,7 +21,7 @@ function isPopupRequest(message: unknown): message is PopupRequest {
     message.type === 'status' ||
     message.type === 'stop' ||
     message.type === 'library' ||
-    (message.type === 'start' &&
+    ((message.type === 'start' || message.type === 'visible') &&
       'tabId' in message &&
       typeof message.tabId === 'number' &&
       Number.isInteger(message.tabId))
@@ -42,7 +42,7 @@ const status = (): CaptureStatus =>
         title: job.title,
       }
     : { running: false, notice };
-async function capture(tab: ChromeTab & { id: number }, initialDocumentId: string) {
+async function capture(tab: ChromeTab & { id: number }, initialDocumentId: string, visible: boolean) {
   if (job) return;
   notice = '';
   const interrupt = new AbortController();
@@ -122,13 +122,14 @@ async function capture(tab: ChromeTab & { id: number }, initialDocumentId: strin
       interrupt.signal,
     );
     interrupt.signal.throwIfAborted();
-    started = true;
-    let m = await run('init');
+    const measure = visible ? 'viewport' : 'measure';
+    started = !visible;
+    let m = await run(visible ? 'viewport' : 'init');
     // Keep the page's watchdog fed while a background tab slows a step down.
     let failedPings = 0;
     stopKeepAlive = startPageKeepAlive(async () => {
       try {
-        await runCommand('keepalive');
+        await runCommand(visible ? 'viewport' : 'keepalive');
         failedPings = 0;
       } catch (error) {
         // A vanished document can leave Chrome's screenshot command pending.
@@ -146,7 +147,7 @@ async function capture(tab: ChromeTab & { id: number }, initialDocumentId: strin
     const sameRect = (a: Measurement, b: Measurement) =>
       (['w', 'h', 'left', 'top', 'innerW', 'innerH'] as const).every(k => a[k] === b[k]);
     const viewportHeightChanged = (before: Measurement, after: Measurement) =>
-      before.kind === 'Web page' &&
+      (visible || before.kind === 'Web page') &&
       before.innerH !== after.innerH &&
       after.h > 0 &&
       before.w === after.w &&
@@ -171,7 +172,7 @@ async function capture(tab: ChromeTab & { id: number }, initialDocumentId: strin
         // The debugger session is tied to tab.id. Selecting another tab cannot
         // change the screenshot source. Let the renderer settle between frames.
         await sleep(150);
-        const before = await run('measure');
+        const before = await run(measure);
         if (checkFrame(m, before)) {
           m = before;
           continue;
@@ -188,7 +189,7 @@ async function capture(tab: ChromeTab & { id: number }, initialDocumentId: strin
           'Chrome did not return a screenshot within 3 minutes. Retry.',
           interrupt.signal,
         );
-        const after = await run('measure');
+        const after = await run(measure);
         if (checkFrame(before, after)) {
           m = after;
           continue;
@@ -203,7 +204,7 @@ async function capture(tab: ChromeTab & { id: number }, initialDocumentId: strin
         job.screens = frames.length;
         job.percent = Math.min(99, Math.round((100 * covered) / Math.max(m.total, covered)));
         await badge(`${job.percent}%`);
-        if (job.stopRequested) break;
+        if (visible || job.stopRequested) break;
         if (covered >= m.total) {
           m = await run('settle');
           if (covered >= m.total || job.stopRequested) break;
@@ -228,7 +229,7 @@ async function capture(tab: ChromeTab & { id: number }, initialDocumentId: strin
     job.phase = 'finishing';
     if (job.stopRequested) {
       if (!frames.length) {
-        await restorePage();
+        if (started) await restorePage();
         started = false;
         notice = 'Capture stopped before any screenshot was saved.';
         await badge('');
@@ -261,10 +262,12 @@ async function capture(tab: ChromeTab & { id: number }, initialDocumentId: strin
     const recovered = recoverDocumentPages({ width: base.w, height, docPages, frames });
     if (!recovered.pages.length && base.kind === 'Google Docs viewer')
       warning += (warning ? ' ' : '') + 'Original page boundaries could not be verified.';
-    try {
-      await restorePage();
-    } catch (error) {
-      warning += (warning ? ' ' : '') + 'Original page could not be restored. ' + errorMessage(error);
+    if (started) {
+      try {
+        await restorePage();
+      } catch (error) {
+        warning += (warning ? ' ' : '') + 'Original page could not be restored. ' + errorMessage(error);
+      }
     }
     started = false;
     await saveCapture({
@@ -354,7 +357,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
     const [probe] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: () => true });
     if (!probe?.documentId || probe.result !== true) throw new Error('Cannot access the original document.');
     if (job) throw new Error('A capture is already running.');
-    void capture({ ...tab, id: tab.id }, probe.documentId);
+    void capture({ ...tab, id: tab.id }, probe.documentId, message.type === 'visible');
     return status();
   })().then(
     data => respond({ ok: true, ...data }),

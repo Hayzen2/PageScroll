@@ -12,12 +12,19 @@ test('shows the page that will be captured and starts a capture for that tab', a
   expect(await page.evaluate(() => window.__pw.sent)).toContainEqual({ type: 'start', tabId: 7 });
 });
 
+test('starts a visible area capture for the active tab', async ({ page, open }) => {
+  await open('popup.html');
+  await page.getByRole('button', { name: 'Capture visible area' }).click();
+  expect(await page.evaluate(() => window.__pw.sent)).toContainEqual({ type: 'visible', tabId: 7 });
+});
+
 test.describe('protected page', () => {
   test.use({ harness: { tab: { id: 3, title: 'Extensions', url: 'chrome://extensions/' } } });
   test('capture is disabled with an explanation', async ({ page, open }) => {
     await open('popup.html');
     await expect(page.locator('#pageTitle')).toHaveText('This page can’t be captured');
     await expect(page.getByRole('button', { name: 'Capture full page' })).toBeDisabled();
+    await expect(page.getByRole('button', { name: 'Capture visible area' })).toBeDisabled();
     await expect(page.getByRole('status')).toHaveText(/Open a regular website/);
     await expect(page.getByRole('button', { name: 'Open library' })).toBeEnabled();
   });
@@ -65,6 +72,7 @@ test('capture progress replaces the target without moving the actions', async ({
   expect(await library.boundingBox()).toEqual(before);
   // Stop is the only capture action while running.
   await expect(page.getByRole('button', { name: 'Capture full page' })).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Capture visible area' })).toBeHidden();
   await page.getByRole('button', { name: 'Stop and save' }).click();
   expect(await page.evaluate(() => window.__pw.sent)).toContainEqual({ type: 'stop' });
   await page.evaluate(() => {
@@ -92,6 +100,8 @@ test('keyboard reaches every action in order', async ({ page, open }) => {
   await expect(page.getByRole('button', { name: 'Capture full page' })).toBeEnabled();
   await page.keyboard.press('Tab');
   await expect(page.getByRole('button', { name: 'Capture full page' })).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('button', { name: 'Capture visible area' })).toBeFocused();
   await page.keyboard.press('Tab');
   await expect(page.getByRole('button', { name: 'Open library' })).toBeFocused();
   await page.keyboard.press('Enter');

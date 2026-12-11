@@ -7,6 +7,7 @@ import { SCREENSHOT_TIMEOUT_MS } from '../src/background/capture-step.js';
 // Simulate the extension APIs, not the browser compositor. Run the actual
 // background module, including its storage and popup request paths.
 const scenarios = [
+  'visible',
   'normal',
   'popup-stop',
   'banner-cancel',
@@ -41,7 +42,11 @@ for (const scenario of scenarios)
     const detachExternally = (reason: string) => {
       for (const listener of detachListeners) listener({ tabId: sourceId }, reason);
     };
-    let messageListener!: (message: unknown, sender: ChromeSender, respond: (response: PopupResponse) => void) => void;
+    let messageListener!: (
+      message: unknown,
+      sender: ChromeSender,
+      respond: (response: PopupResponse) => void,
+    ) => boolean | undefined;
     let detachCount = 0;
     let releaseScreenshot: (() => void) | undefined;
     let resizedOnce = false;
@@ -174,9 +179,9 @@ for (const scenario of scenarios)
                 y: scenario === 'actual-page-movement' && screenshots.length ? scroll + 25 : scroll,
                 innerW: 800,
                 innerH: h,
-                total: 1400,
+                total: scenario === 'visible' ? h : 1400,
                 totalW: 800,
-                kind: 'Web page',
+                kind: scenario === 'visible' ? 'Visible area' : 'Web page',
               },
             },
           ];
@@ -239,10 +244,11 @@ for (const scenario of scenarios)
       const modulePath = '../src/background/index.js?scenario=' + scenario;
       await import(modulePath);
       const send = (request: PopupRequest) =>
-        new Promise<PopupResponse>(resolve =>
-          messageListener(request, { id: 'test', url: 'chrome-extension://test/popup.html' }, resolve),
-        );
-      const starting = send({ type: 'start', tabId: sourceId });
+        new Promise<PopupResponse>(resolve => {
+          if (!messageListener(request, { id: 'test', url: 'chrome-extension://test/popup.html' }, resolve))
+            resolve({ ok: false, error: 'Unrecognized popup request' });
+        });
+      const starting = send({ type: scenario === 'visible' ? 'visible' : 'start', tabId: sourceId });
       const duplicate = scenario === 'normal' ? send({ type: 'start', tabId: sourceId }) : undefined;
       const started = await starting;
       assert.ok(started.ok && 'running' in started && started.running);
@@ -282,16 +288,24 @@ for (const scenario of scenarios)
         await new Promise(resolve => setImmediate(resolve));
         assert.equal(saved, completed, 'late screenshot cannot affect a finished job');
       }
-      assert.equal(restored, true);
+      assert.equal(restored, scenario !== 'visible');
       assert.ok(screenshots.every(id => id === sourceId));
       assert.equal(detachListeners.size, 0);
       const restoreAt = commands.lastIndexOf('restore');
-      assert.equal(commands.slice(restoreAt).includes('keepalive'), false, 'no keep-alive after restore');
+      if (restoreAt >= 0)
+        assert.equal(commands.slice(restoreAt).includes('keepalive'), false, 'no keep-alive after restore');
       if (scenario === 'stalled-screenshot') {
         assert.equal(commands.filter(command => command === 'keepalive').length, 7);
         assert.equal(heartbeat, undefined);
       }
-      if (scenario === 'normal' || scenario === 'stalled-screenshot') {
+      if (scenario === 'visible') {
+        assert.deepEqual(commands, ['viewport', 'viewport', 'viewport']);
+        assert.deepEqual(screenshots, [sourceId]);
+        assert.equal(saved?.height, 500);
+        assert.equal(saved?.frames.length, 1);
+        assert.equal(saved?.kind, 'Visible area');
+        assert.equal(saved?.warning, '');
+      } else if (scenario === 'normal' || scenario === 'stalled-screenshot') {
         assert.equal(active, otherId);
         assert.deepEqual(screenshots, [sourceId, sourceId, sourceId]);
         assert.equal(saved?.height, 1400);

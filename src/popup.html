@@ -71,14 +71,10 @@
         </section>
       </div>
       <div class="grid [&>*]:col-start-1 [&>*]:row-start-1">
-        <button class="btn btn-primary h-11 w-full text-[15px]" disabled id="start" type="button">
-          <svg aria-hidden="true" class="icon" viewBox="0 0 24 24">
-            <path
-              d="M8 3H5a2 2 0 0 0-2 2v3m13-5h3a2 2 0 0 1 2 2v3M3 16v3a2 2 0 0 0 2 2h3m13-5v3a2 2 0 0 1-2 2h-3M12 8v8m-3-3 3 3 3-3"
-            />
-          </svg>
-          Capture full page
-        </button>
+        <div class="grid grid-cols-2 gap-2" id="captureActions">
+          <button class="btn btn-primary h-11 px-2" disabled id="start" type="button">Capture full page</button>
+          <button class="btn btn-secondary h-11 px-2" disabled id="visible" type="button">Capture visible area</button>
+        </div>
         <button class="btn btn-secondary h-11 w-full text-[15px]" hidden id="stop" type="button">
           <svg aria-hidden="true" class="icon" viewBox="0 0 24 24">
             <rect height="10" rx="1.5" width="10" x="7" y="7" />

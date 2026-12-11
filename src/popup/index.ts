@@ -42,9 +42,10 @@ function render(s: CaptureStatus) {
     stopping = s.stopRequested;
   $('progress').hidden = !running;
   $('target').hidden = running;
-  $('start').hidden = running;
+  $('captureActions').hidden = running;
   $('start').disabled = busy || !capturable();
-  $('start').setAttribute('aria-busy', String(busy && !running));
+  $('visible').disabled = $('start').disabled;
+  $('captureActions').setAttribute('aria-busy', String(busy && !running));
   $('library').disabled = busy;
   $('stop').hidden = !running;
   $('stop').disabled = busy || finishing || !!stopping;
@@ -79,9 +80,10 @@ async function act(type: PopupRequest['type']) {
   version++;
   if (current) render(current);
   try {
-    if (type === 'start' && tab?.id === undefined) throw new Error('No active tab.');
-    const s = await send(type === 'start' ? { type, tabId: tab!.id! } : { type });
-    if (type === 'start' || type === 'library') {
+    const capture = type === 'start' || type === 'visible';
+    if (capture && tab?.id === undefined) throw new Error('No active tab.');
+    const s = await send(capture ? { type, tabId: tab!.id! } : { type });
+    if (capture || type === 'library') {
       window.close();
       return;
     }
@@ -96,6 +98,7 @@ async function act(type: PopupRequest['type']) {
   }
 }
 $('start').onclick = () => act('start');
+$('visible').onclick = () => act('visible');
 $('stop').onclick = () => act('stop');
 $('library').onclick = () => act('library');
 (async () => {

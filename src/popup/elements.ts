@@ -10,6 +10,8 @@ interface Elements {
   percent: HTMLSpanElement;
   source: HTMLSpanElement;
   start: HTMLButtonElement;
+  visible: HTMLButtonElement;
+  captureActions: HTMLDivElement;
   stop: HTMLButtonElement;
   library: HTMLButtonElement;
   hint: HTMLOutputElement;

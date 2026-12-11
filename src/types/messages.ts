@@ -17,5 +17,5 @@ export type CaptureStatus =
     }
   | ({ running: true } & CaptureJob);
 export type PopupRequest =
-  { type: 'start'; tabId: number } | { type: 'status' } | { type: 'stop' } | { type: 'library' };
+  { type: 'start' | 'visible'; tabId: number } | { type: 'status' } | { type: 'stop' } | { type: 'library' };
 export type PopupResponse = { ok: false; error: string } | ({ ok: true } & (CaptureStatus | { opened: true }));
