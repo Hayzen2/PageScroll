@@ -448,22 +448,32 @@
               >—</output
             >
           </div>
-          <div class="mt-2 grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-2 lg:grid-cols-1">
-            <div class="grid h-11 [&>*]:col-start-1 [&>*]:row-start-1" id="pdfAction">
+          <div
+            class="mt-2 grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] gap-2 lg:grid-cols-[minmax(0,1fr)_auto] max-lg:[&_button]:px-2 max-lg:[&_button]:whitespace-normal"
+          >
+            <div class="grid h-11 lg:col-span-2 [&>*]:col-start-1 [&>*]:row-start-1" id="pdfAction">
               <button class="btn btn-primary h-11 w-full" hidden id="useA4" type="button">Use A4 instead</button>
               <button class="btn btn-primary h-11 w-full" disabled id="pdf" type="button">Download PDF</button>
-              <button class="btn btn-secondary z-10 h-11 w-full" hidden id="cancelExport" type="button">
+              <button
+                class="btn btn-secondary z-10 h-11 w-full aria-disabled:cursor-not-allowed aria-disabled:opacity-45"
+                hidden
+                id="cancelExport"
+                type="button"
+              >
                 Cancel export
               </button>
             </div>
             <button
-              class="btn btn-secondary h-11 w-full"
+              class="btn btn-secondary h-11 w-full whitespace-normal"
               disabled
               id="png"
               title="Cropped area at full resolution"
               type="button"
             >
               Download PNG
+            </button>
+            <button class="btn btn-secondary h-11 whitespace-normal max-lg:w-14" disabled id="copyPng" type="button">
+              Copy PNG
             </button>
           </div>
         </div>

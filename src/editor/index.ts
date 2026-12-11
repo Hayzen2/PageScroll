@@ -113,6 +113,7 @@ function enable() {
   for (const id of controls) $(id).disabled = busy || !record;
   $('undoRedaction').disabled = busy || !record || !redactions.length;
   $('redactionFields').disabled = busy || !record;
+  updateCopyButton();
   for (const id of ['findPages', 'markPage'] as const)
     $(id).disabled = busy || !record || (id === 'findPages' && !!edgeWorker);
   for (const id of ['undoPage', 'clearPages'] as const) $(id).disabled = busy || !record || !docRects.length;
@@ -129,6 +130,17 @@ function boundedRect({ x, y, w, h }: Rect): Rect {
   y = clamp(Math.round(y), 0, H - 1);
   return { x, y, w: clamp(Math.round(w), 1, W - x), h: clamp(Math.round(h), 1, H - y) };
 }
+function updateCopyButton() {
+  const supported = typeof ClipboardItem === 'function' && typeof navigator.clipboard?.write === 'function';
+  const fits = area && area.h <= maxCanvasHeight(area.w);
+  const button = $('copyPng');
+  button.disabled = busy || !record || !fits || !supported;
+  button.title = !supported
+    ? 'Image clipboard is unavailable'
+    : area && !fits
+      ? 'Choose a crop that fits a single PNG to copy it'
+      : 'Copy cropped PNG to clipboard';
+}
 function cropSet(x: number, y: number, w: number, h: number) {
   area = boundedRect({ x, y, w, h });
   ({ x, y } = area);
@@ -136,6 +148,7 @@ function cropSet(x: number, y: number, w: number, h: number) {
   const split = pngLimit > 0 && area.h > pngLimit;
   $('png').textContent = split ? 'Download split PNGs' : 'Download PNG';
   $('png').title = split ? 'Numbered PNG images in a ZIP file' : 'Cropped area at full resolution';
+  updateCopyButton();
   for (const k of ['x', 'y', 'w', 'h'] as const) $(k).value = String(area[k]);
   const s = $('selection');
   s.style.left = (100 * x) / W + '%';
@@ -685,8 +698,29 @@ function download(blob: Blob, ext: string) {
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
-async function exportFile(type: 'png' | 'pdf') {
-  if (busy || !record || drag) return;
+async function renderExport(type: 'png' | 'pdf', area: Rect, signal: AbortSignal) {
+  await pendingEdit;
+  signal.throwIfAborted();
+  if (type === 'pdf') {
+    status('Preparing PDF…');
+    return requestFile(
+      { type, tiles, W, redactions, plan: validPlan(area, $('layout').value as Layout), quality: selectedQuality() },
+      m => status(`Preparing PDF page ${m.page} of ${m.pages}…`),
+      signal,
+    );
+  }
+  status('Preparing PNG…');
+  return requestFile(
+    { type, tiles, W, redactions, area },
+    m => status(`Preparing PNG part ${m.page} of ${m.pages}…`),
+    signal,
+  );
+}
+async function writeClipboardPNG(image: Promise<Blob>) {
+  await navigator.clipboard.write([new ClipboardItem({ 'image/png': image })]);
+}
+async function exportFile(action: 'png' | 'pdf' | 'copyPng') {
+  if (busy || !record || drag || (action === 'copyPng' && $('copyPng').disabled)) return;
   setMarking(false);
   setRedacting(false);
   const recalculate = sizeController.pending;
@@ -697,52 +731,48 @@ async function exportFile(type: 'png' | 'pdf') {
   exportController = controller;
   $('cancelExport').hidden = false;
   enable();
-  const a = { ...area };
-  const layout = $('layout').value as Layout,
-    quality = selectedQuality();
   stopEdges();
   try {
-    await pendingEdit;
-    controller.signal.throwIfAborted();
-    if (type === 'png') {
-      status('Preparing PNG…');
-      const blob = await requestFile(
-        { type: 'png', tiles, W, redactions, area: a },
-        m => status(`Preparing PNG part ${m.page} of ${m.pages}…`),
-        controller.signal,
-      );
+    const type = action === 'pdf' ? 'pdf' : 'png';
+    const file = renderExport(type, { ...area }, controller.signal);
+    if (action === 'copyPng') {
+      const image = file.then(blob => {
+        controller.signal.throwIfAborted();
+        $('cancelExport').setAttribute('aria-disabled', 'true');
+        return blob;
+      });
+      // Start the clipboard write in the click handler while user activation is available.
+      await Promise.all([image, writeClipboardPNG(image)]);
+      status('PNG copied to clipboard.');
+    } else {
+      const blob = await file;
       controller.signal.throwIfAborted();
       const split = blob.type === 'application/zip';
-      download(blob, split ? 'zip' : 'png');
-      status(split ? 'Split PNG download requested.' : 'PNG download requested.');
-    } else {
-      status('Preparing PDF…');
-      const blob = await requestFile(
-        { type: 'pdf', tiles, W, redactions, plan: validPlan(a, layout), quality },
-        m => status(`Preparing PDF page ${m.page} of ${m.pages}…`),
-        controller.signal,
-      );
-      controller.signal.throwIfAborted();
-      download(blob, 'pdf');
-      status('PDF download requested.');
+      download(blob, split ? 'zip' : type);
+      status(`${split ? 'Split PNG' : type.toUpperCase()} download requested.`);
     }
   } catch (e) {
     if (controller.signal.aborted) status('Export canceled.');
-    else status(errorMessage(e), true);
+    else status(action === 'copyPng' ? `Could not copy PNG. ${errorMessage(e)}` : errorMessage(e), true);
   } finally {
     const restoreFocus = document.activeElement === $('cancelExport');
+    controller.abort();
     exportController = undefined;
     $('cancelExport').hidden = true;
+    $('cancelExport').removeAttribute('aria-disabled');
     busy = false;
     enable();
-    if (restoreFocus) $(type).focus();
+    if (restoreFocus) $(action).focus();
     if (resumeEdges && isRegionLayout($('layout').value)) findPages();
     else if (recalculate) scheduleSizes(true);
   }
 }
 $('png').onclick = () => exportFile('png');
 $('pdf').onclick = () => exportFile('pdf');
-$('cancelExport').onclick = () => exportController?.abort();
+$('copyPng').onclick = () => exportFile('copyPng');
+$('cancelExport').onclick = () => {
+  if ($('cancelExport').getAttribute('aria-disabled') !== 'true') exportController?.abort();
+};
 $('delete').onclick = async () => {
   if (!record || busy || drag) return;
   const id = record.id;

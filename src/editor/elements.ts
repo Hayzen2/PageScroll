@@ -56,6 +56,7 @@ interface Elements {
   useA4: HTMLButtonElement;
   pdf: HTMLButtonElement;
   png: HTMLButtonElement;
+  copyPng: HTMLButtonElement;
   cancelExport: HTMLButtonElement;
 }
 export const $ = <K extends keyof Elements>(id: K): Elements[K] => byId<Elements[K]>(id);

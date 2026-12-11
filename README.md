@@ -19,6 +19,7 @@ Capture full webpages, crop what you need, and export to PDF or PNG. PageScroll 
 - Use **Edit redactions** to select a box, change its pixel coordinates, or remove it.
 - Export as PNG or PDF (original paper pages, content blocks, A4, Letter, or one long page).
 - Cancel an export in progress. Tall PNG exports download as a ZIP of numbered, full-resolution parts.
+- Use **Copy PNG** to put the current crop and its redactions on the clipboard.
 - Choose image quality and see the calculated PDF size before downloading.
 - Search, sort, reopen, and delete captures in your local library.
 - Responsive interface with Vietnamese text support.

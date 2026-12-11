@@ -165,6 +165,51 @@ test.describe('loaded capture', () => {
     expect((await png).suggestedFilename()).toMatch(/\.png$/);
   });
 
+  test('copies the cropped PNG with its redaction applied', async ({ page }) => {
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: {
+          async write([item]: ClipboardItem[]) {
+            const activated = navigator.userActivation.isActive;
+            const image = await createImageBitmap(await item.getType('image/png'));
+            const canvas = new OffscreenCanvas(image.width, image.height);
+            const context = canvas.getContext('2d')!;
+            context.drawImage(image, 0, 0);
+            const redacted = context.getImageData(25, 25, 1, 1).data;
+            const reference = context.getImageData(90, 25, 1, 1).data;
+            document.body.dataset.copied = [activated, image.width, image.height, ...redacted, ...reference].join(',');
+            image.close();
+            await new Promise<void>(resolve => {
+              window.addEventListener('test-clipboard-committed', () => resolve(), { once: true });
+            });
+          },
+        },
+      });
+    });
+    await page.getByRole('button', { name: 'Redact', exact: true }).click();
+    const preview = (await page.locator('#preview').boundingBox())!;
+    const scale = preview.width / 800;
+    await page.mouse.move(preview.x + 10 * scale, preview.y + 10 * scale);
+    await page.mouse.down();
+    await page.mouse.move(preview.x + 70 * scale, preview.y + 55 * scale);
+    await page.mouse.up();
+    await page.getByText('Crop coordinates').click();
+    await page.getByLabel('Height', { exact: true }).fill('160');
+    await page.getByLabel('Height', { exact: true }).press('Tab');
+    const copy = page.getByRole('button', { name: 'Copy PNG' });
+    await copy.click();
+    await expect(page.locator('body')).toHaveAttribute('data-copied', 'true,800,160,0,0,0,255,255,255,255,255');
+    const cancel = page.getByRole('button', { name: 'Cancel export' });
+    await expect(cancel).toBeDisabled();
+    await cancel.focus();
+    await expect(cancel).toBeFocused();
+    await cancel.press('Enter');
+    await page.evaluate(() => window.dispatchEvent(new Event('test-clipboard-committed')));
+    await expect(page.locator('#status')).toHaveText('PNG copied to clipboard.');
+    await expect(copy).toBeFocused();
+  });
+
   test('saves a redaction and burns it into PNG and lossless PDF pixels', async ({ page }) => {
     const staleEditor = await page.context().newPage();
     await staleEditor.goto(page.url());
