@@ -91,7 +91,7 @@ Edit `src/`, rebuild, then reload the extension in Chrome. Do not edit `dist/` d
 
 ## 🔒 Local storage and privacy
 
-Captures, page titles, and URLs are stored in your browser using IndexedDB. Nothing is uploaded by PageScroll. Captures remain until deleted or browser storage is cleared; crop edits and manually selected pages are session-only.
+Captures, page titles, and URLs are stored in your browser using IndexedDB. Nothing is uploaded by PageScroll. Captures remain until deleted or browser storage is cleared. Reopening a capture restores its crop, selected pages, PDF layout, and image quality.
 
 When updating, replace the files in the same extension directory and reload it. Do not uninstall it or change its ID if you want to keep your library. Downloaded PDFs and PNGs are separate files.
 

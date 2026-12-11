@@ -83,6 +83,24 @@ test.describe('loaded capture', () => {
     await expect(page.locator('#estimate')).toHaveText('1 PDF page · 800 × 900 px');
   });
 
+  test('restores the saved crop, page selections, layout, and quality after reopening', async ({ page }) => {
+    await page.goto('editor.html?id=b');
+    await page.getByRole('button', { name: 'Clear all' }).click();
+    await page.getByText('Crop coordinates').click();
+    await page.getByLabel('Height').fill('900');
+    await page.getByLabel('Height').press('Tab');
+    await page.getByRole('combobox', { name: 'PDF pages' }).selectOption('letter');
+    await page.getByRole('radio', { name: /Balanced/ }).check();
+    await expect(page.getByText('Edits saved.')).toBeVisible();
+    await page.reload();
+    await expect(page.locator('#h')).toHaveValue('900');
+    await expect(page.getByRole('combobox', { name: 'PDF pages' })).toHaveValue('letter');
+    await expect(page.getByRole('radio', { name: /Balanced/ })).toBeChecked();
+    await page.getByRole('combobox', { name: 'PDF pages' }).selectOption('document');
+    await expect(page.locator('#pageOutlines > *')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Use A4 instead' })).toBeVisible();
+  });
+
   test('downloads a PDF with the chosen quality and a PNG', async ({ page }) => {
     await page.getByRole('combobox', { name: 'PDF pages' }).selectOption('a4');
     await expect(page.locator('#sizeStatus')).toHaveText('Sizes ready.', { timeout: 20_000 });

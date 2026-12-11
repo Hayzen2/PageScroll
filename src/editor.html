@@ -149,7 +149,10 @@
           class="grid h-9 shrink-0 grid-cols-2 items-center gap-3 border-t border-line bg-surface px-3 text-muted sm:px-4"
         >
           <span class="slot tabular-nums" id="dimensions">Preparing capture…</span>
-          <output aria-live="polite" class="slot text-right" id="status">Preparing preview…</output>
+          <div class="flex min-w-0 items-center justify-end gap-2">
+            <output aria-live="polite" class="shrink-0" id="editsStatus"></output>
+            <output aria-live="polite" class="slot text-right" id="status">Preparing preview…</output>
+          </div>
         </div>
       </section>
       <aside

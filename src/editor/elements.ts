@@ -18,6 +18,7 @@ interface Elements {
   selectionSize: HTMLSpanElement;
   dimensions: HTMLSpanElement;
   status: HTMLOutputElement;
+  editsStatus: HTMLOutputElement;
   warning: HTMLDivElement;
   warningText: HTMLParagraphElement;
   layout: HTMLSelectElement;

@@ -1,4 +1,4 @@
-import type { CaptureRecord, CaptureSummary } from '../types/capture.js';
+import type { CaptureEdits, CaptureRecord, CaptureSummary } from '../types/capture.js';
 /* Shared local capture storage. No network access is used. */
 export const DB_NAME = 'pagescroll-local-v1';
 function openDB(): Promise<IDBDatabase> {
@@ -25,6 +25,17 @@ async function dbRequest<T>(mode: IDBTransactionMode, operation: (store: IDBObje
 export const getCapture = (id: string | null) =>
   id === null ? Promise.resolve(undefined) : dbRequest<CaptureRecord | undefined>('readonly', s => s.get(id));
 export const saveCapture = (record: CaptureRecord) => dbRequest('readwrite', s => s.put(record));
+export async function saveCaptureEdits(id: string, edits: CaptureEdits): Promise<boolean> {
+  const record = await dbRequest<CaptureRecord | undefined>('readwrite', store => {
+    const request = store.get(id) as IDBRequest<CaptureRecord | undefined>;
+    request.onsuccess = () => {
+      const capture = request.result;
+      if (capture) store.put({ ...capture, edits });
+    };
+    return request;
+  });
+  return !!record;
+}
 export const deleteCapture = (id: string) => dbRequest('readwrite', s => s.delete(id));
 // Read only metadata and a reference to the first frame. No image decoding here.
 export async function listCaptures(): Promise<CaptureSummary[]> {

@@ -1,4 +1,6 @@
-/** CSS-pixel geometry in stored captures; native-pixel geometry in the editor. */
+import type { Layout, Quality, RegionLayout } from './export.js';
+
+/** CSS-pixel geometry in capture frames; native-pixel geometry in the editor. */
 export interface Rect {
   x: number;
   y: number;
@@ -21,6 +23,12 @@ export interface Measurement {
 export interface CaptureFrame extends Measurement {
   blob: Blob;
 }
+export interface CaptureEdits {
+  crop: Rect;
+  layout: Layout;
+  quality: Quality;
+  regions: Record<RegionLayout, { rects: Rect[]; source: PageSource }>;
+}
 export interface CaptureRecord {
   id: string;
   created: number;
@@ -32,8 +40,9 @@ export interface CaptureRecord {
   warning?: string;
   docPages?: Rect[];
   kind?: string;
+  edits?: CaptureEdits;
 }
-export interface CaptureSummary extends Omit<CaptureRecord, 'frames' | 'docPages'> {
+export interface CaptureSummary extends Omit<CaptureRecord, 'frames' | 'docPages' | 'edits'> {
   screenCount: number;
   bytes: number;
   preview: Blob | null;

@@ -1,10 +1,10 @@
-import type { CaptureRecord, Rect, PageSource, Tile } from '../types/capture.js';
+import type { CaptureEdits, CaptureRecord, Rect, PageSource, Tile } from '../types/capture.js';
 import type { ExportWorker, Layout, PagePlan, RegionLayout } from '../types/export.js';
 import { documentPageState } from '../shared/document-pages.js';
 import { captureWarning } from '../shared/capture-warning.js';
 import { createSizeController } from './size-controller.js';
 import { setStatusText } from './progress-view.js';
-import { getCapture, deleteCapture } from '../shared/storage.js';
+import { getCapture, deleteCapture, saveCaptureEdits } from '../shared/storage.js';
 import { pdfPlan, documentPlan, isRegionLayout } from '../shared/pagination.js';
 import { clamp, displayTitle } from '../shared/format.js';
 import { createExportWorker, requestFile } from './worker-client.js';
@@ -39,7 +39,7 @@ let docRects: Rect[] = [],
   pageSource: PageSource = '',
   marking = false;
 let activeRegionLayout: RegionLayout = 'document';
-const regionCache: Record<RegionLayout, { rects: Rect[]; source: PageSource }> = {
+const regionCache: CaptureEdits['regions'] = {
   document: { rects: [], source: '' },
   content: { rects: [], source: '' },
 };
@@ -54,6 +54,29 @@ let area: Rect,
   drag: Drag | null = null,
   busy = false,
   autoFrame = 0;
+let pendingEdit = Promise.resolve();
+let editRevision = 0;
+function saveEdits() {
+  if (!record || !area) return;
+  const id = record.id;
+  const revision = ++editRevision;
+  const edits: CaptureEdits = structuredClone({
+    crop: area,
+    layout: $('layout').value as Layout,
+    quality: selectedQuality(),
+    regions: { ...regionCache, [activeRegionLayout]: { rects: docRects, source: pageSource } },
+  });
+  $('editsStatus').textContent = 'Saving edits…';
+  pendingEdit = pendingEdit.then(async () => {
+    if (revision !== editRevision) return;
+    try {
+      const saved = await saveCaptureEdits(id, edits);
+      if (revision === editRevision) $('editsStatus').textContent = saved ? 'Edits saved.' : 'Capture was deleted.';
+    } catch {
+      if (revision === editRevision) $('editsStatus').textContent = 'Could not save edits.';
+    }
+  });
+}
 function status(text: string, error = false) {
   setStatusText($('status'), text);
   $('status').classList.toggle('text-danger', error);
@@ -134,6 +157,15 @@ async function init() {
     $('layout').value = 'document';
   } else if ((record.kind || '').includes('Google Docs') || /docs\.google\.com\/document/.test(record.url || ''))
     $('layout').value = 'document';
+  const edits = record.edits;
+  if (edits) {
+    Object.assign(regionCache, edits.regions);
+    activeRegionLayout = isRegionLayout(edits.layout) ? edits.layout : 'document';
+    ({ rects: docRects, source: pageSource } = regionCache[activeRegionLayout]);
+    $('layout').value = edits.layout;
+    const quality = document.querySelector<HTMLInputElement>(`input[name="quality"][value="${edits.quality}"]`);
+    if (quality) quality.checked = true;
+  }
   updatePageTools();
   $('preview').style.aspectRatio = `${W} / ${H}`;
   applyZoom();
@@ -143,10 +175,11 @@ async function init() {
   );
   $('loading').hidden = true;
   $('preview').hidden = false;
-  cropSet(0, 0, W, H);
+  const crop = edits?.crop ?? { x: 0, y: 0, w: W, h: H };
+  cropSet(crop.x, crop.y, crop.w, crop.h);
   enable();
   status('Ready to crop or download.');
-  if ($('layout').value === 'document' && !docRects.length) findPages();
+  if (isRegionLayout($('layout').value) && !docRects.length && pageSource !== 'Manual') findPages();
 }
 function applyZoom() {
   if (!W) return;
@@ -238,6 +271,7 @@ function finishDrag(e: PointerEvent) {
         docRects.sort((a, b) => a.y - b.y);
         pageSource = 'Manual';
         status('Page added. Drag to add another or select Done.');
+        saveEdits();
       }
     }
     pagesChanged();
@@ -248,6 +282,7 @@ function finishDrag(e: PointerEvent) {
     (Math.abs(e.clientX - pointToScreen(d.start).x) < 3 && Math.abs(e.clientY - pointToScreen(d.start).y) < 3)
   )
     cropSet(d.previous.x, d.previous.y, d.previous.w, d.previous.h);
+  else saveEdits();
 }
 function pointToScreen(p: Point) {
   const r = $('preview').getBoundingClientRect();
@@ -269,6 +304,7 @@ $('reset').onclick = () => {
   setMarking(false);
   cropSet(0, 0, W, H);
   setMode(false);
+  saveEdits();
 };
 for (const k of ['x', 'y', 'w', 'h'] as const)
   $(k).addEventListener('change', () => {
@@ -276,6 +312,7 @@ for (const k of ['x', 'y', 'w', 'h'] as const)
     const val = Number($(k).value);
     if (Number.isFinite(val) && $(k).value !== '') v[k] = val;
     cropSet(v.x, v.y, v.w, v.h);
+    saveEdits();
   });
 function updatePageTools() {
   const doc = isRegionLayout($('layout').value);
@@ -356,7 +393,7 @@ function pagesChanged() {
     cropSet(area.x, area.y, area.w, area.h);
   }
 }
-function findPages() {
+function findPages(save = false) {
   if (!record || busy) return;
   setMarking(false);
   stopEdges();
@@ -378,6 +415,7 @@ function findPages() {
     if (rects.length) {
       docRects = rects;
       pageSource = 'Suggested';
+      if (save) saveEdits();
     }
     pagesChanged();
     status(
@@ -422,14 +460,16 @@ $('undoPage').onclick = () => {
   docRects.pop();
   pageSource = 'Manual';
   pagesChanged();
+  saveEdits();
 };
 $('clearPages').onclick = () => {
   stopEdges();
   docRects = [];
   pageSource = 'Manual';
   pagesChanged();
+  saveEdits();
 };
-$('findPages').onclick = findPages;
+$('findPages').onclick = () => findPages(true);
 $('layout').onchange = () => {
   stopEdges();
   setMarking(false);
@@ -440,7 +480,8 @@ $('layout').onchange = () => {
     ({ rects: docRects, source: pageSource } = regionCache[next]);
   }
   pagesChanged();
-  if (isRegionLayout(next) && !docRects.length) findPages();
+  saveEdits();
+  if (isRegionLayout(next) && !docRects.length && pageSource !== 'Manual') findPages();
 };
 const sizeController = createSizeController({
   getCapture: () => record,
@@ -462,7 +503,10 @@ function scheduleSizes(force = false) {
 function cancelSizes() {
   sizeController.cancel();
 }
-$('qualityOptions').addEventListener('change', updateSelected);
+$('qualityOptions').addEventListener('change', () => {
+  updateSelected();
+  saveEdits();
+});
 // Characters that are invalid in file names, including control characters (matched on purpose).
 // eslint-disable-next-line no-control-regex
 const UNSAFE_FILENAME = /[<>:"/\\|?*\x00-\x1f]/g;
