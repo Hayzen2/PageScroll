@@ -1,5 +1,35 @@
-import type { Tile } from '../types/capture.js';
+import type { Rect, Tile } from '../types/capture.js';
 import { maxCanvasHeight } from '../shared/canvas-limits.js';
+
+function maskSource(
+  bitmap: ImageBitmap,
+  tile: Tile,
+  ratioX: number,
+  ratioY: number,
+  redactions: readonly Rect[],
+): OffscreenCanvas | undefined {
+  let canvas: OffscreenCanvas | undefined;
+  let context: OffscreenCanvasRenderingContext2D | undefined;
+  // Use the whole bitmap's coordinates so filtering at a crop or tile edge
+  // cannot sample an unmasked source pixel just outside the painted segment.
+  for (const box of redactions) {
+    const left = Math.max(0, Math.floor(tile.sx + box.x * ratioX)),
+      top = Math.max(0, Math.floor(tile.sy + (box.y - tile.start) * ratioY)),
+      right = Math.min(bitmap.width, Math.ceil(tile.sx + (box.x + box.w) * ratioX)),
+      bottom = Math.min(bitmap.height, Math.ceil(tile.sy + (box.y + box.h - tile.start) * ratioY));
+    if (right <= left || bottom <= top) continue;
+    if (!context) {
+      canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+      context = canvas.getContext('2d') ?? undefined;
+      if (!context) throw new Error('Redaction canvas context unavailable.');
+      context.drawImage(bitmap, 0, 0);
+      context.fillStyle = '#000';
+    }
+    context.fillRect(left, top, right - left, bottom - top);
+  }
+  return canvas;
+}
+
 export async function raster(
   tiles: Tile[],
   W: number,
@@ -8,7 +38,7 @@ export async function raster(
   w: number,
   h: number,
   scale = 1,
-  { readback = false } = {},
+  { readback = false, redactions = [] }: { readback?: boolean; redactions?: readonly Rect[] } = {},
 ) {
   const width = Math.max(1, Math.round(w * scale)),
     height = Math.max(1, Math.round(h * scale));
@@ -26,11 +56,13 @@ export async function raster(
       b = Math.min(y + h, t.end);
     if (b <= a) continue;
     const bmp = await createImageBitmap(t.blob);
+    let masked: OffscreenCanvas | undefined;
     try {
       const ratioX = t.sw / W,
         ratioY = t.sh / (t.end - t.start);
+      if (redactions.length) masked = maskSource(bmp, t, ratioX, ratioY, redactions);
       ctx.drawImage(
-        bmp,
+        masked ?? bmp,
         t.sx + x * ratioX,
         t.sy + (a - t.start) * ratioY,
         w * ratioX,
@@ -41,8 +73,22 @@ export async function raster(
         Math.round((b - y) * dy) - Math.round((a - y) * dy),
       );
     } finally {
+      if (masked) masked.width = masked.height = 1;
       bmp.close();
     }
+  }
+  const dx = c.width / w;
+  ctx.fillStyle = '#000';
+  for (const box of redactions) {
+    const left = Math.max(x, box.x),
+      top = Math.max(y, box.y),
+      right = Math.min(x + w, box.x + box.w),
+      bottom = Math.min(y + h, box.y + box.h);
+    if (right <= left || bottom <= top) continue;
+    // Round outward so a scaled export cannot reveal pixels at an edge.
+    const l = Math.floor((left - x) * dx),
+      t = Math.floor((top - y) * dy);
+    ctx.fillRect(l, t, Math.ceil((right - x) * dx) - l, Math.ceil((bottom - y) * dy) - t);
   }
   return c;
 }

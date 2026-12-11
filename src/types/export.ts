@@ -24,6 +24,7 @@ export type PDFPage<T = Uint8Array> = PageGeometry & { pixelW: number; pixelH: n
 export interface TileSource {
   tiles: Tile[];
   W: number;
+  redactions?: Rect[];
 }
 export type ExportRequest = TileSource &
   (

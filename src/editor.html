@@ -61,7 +61,13 @@
           class="flex h-12 shrink-0 items-center gap-1 border-b border-line bg-surface px-2 sm:px-3"
           role="toolbar"
         >
-          <button aria-pressed="false" class="btn btn-quiet group" disabled id="cropMode" type="button">
+          <button
+            aria-pressed="false"
+            class="btn btn-quiet group max-sm:min-w-11 max-sm:px-2 max-sm:[&>svg]:hidden"
+            disabled
+            id="cropMode"
+            type="button"
+          >
             <svg aria-hidden="true" class="icon" viewBox="0 0 24 24">
               <path d="M6 2v14a2 2 0 0 0 2 2h14M2 6h14a2 2 0 0 1 2 2v14" />
             </svg>
@@ -77,9 +83,30 @@
             </svg>
             <span class="max-sm:sr-only">Reset crop</span>
           </button>
+          <button
+            aria-pressed="false"
+            class="btn btn-quiet px-2 aria-pressed:bg-sunken"
+            disabled
+            id="redactMode"
+            type="button"
+          >
+            Redact
+          </button>
+          <button
+            aria-label="Undo redaction"
+            class="btn btn-quiet w-10 px-0"
+            disabled
+            id="undoRedaction"
+            title="Undo redaction"
+            type="button"
+          >
+            <svg aria-hidden="true" class="icon" viewBox="0 0 24 24">
+              <path d="M5 9h9a5 5 0 0 1 0 10h-3M9 5l-4 4 4 4" />
+            </svg>
+          </button>
           <div class="ml-auto flex min-w-0 items-center gap-2">
             <label class="text-muted max-sm:sr-only" for="zoom">Zoom</label>
-            <select class="field w-auto shrink-0" disabled id="zoom">
+            <select class="field w-auto shrink-0 max-sm:w-26" disabled id="zoom">
               <option value="fit">Fit width</option>
               <option value="1">100%</option>
               <option value="2">200%</option>
@@ -127,6 +154,7 @@
               class="pointer-events-none absolute inset-0 [&>img]:absolute [&>img]:block [&>img]:w-full [&>img]:object-fill"
               id="tiles"
             ></div>
+            <div aria-hidden="true" class="pointer-events-none absolute inset-0" id="redactionBoxes"></div>
             <div aria-hidden="true" class="pointer-events-none absolute inset-0" id="pageOutlines"></div>
             <!-- Crop selection: printer's crop marks and a live size readout. -->
             <div

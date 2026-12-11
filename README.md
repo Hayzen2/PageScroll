@@ -15,6 +15,7 @@ Capture full webpages, crop what you need, and export to PDF or PNG. PageScroll 
 - Capture while browsing other tabs; stop to save and open the captured portion.
 - Recover partial captures from periodically saved frames when a browser or extension restart interrupts capture.
 - Crop, zoom, and detect or manually select document pages.
+- Draw solid redactions in the editor and apply them to PNG and PDF exports. The original capture is stored locally in the library.
 - Export as PNG or PDF (original paper pages, content blocks, A4, Letter, or one long page).
 - Cancel an export in progress. Tall PNG exports download as a ZIP of numbered, full-resolution parts.
 - Choose image quality and see the calculated PDF size before downloading.

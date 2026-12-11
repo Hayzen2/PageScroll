@@ -23,11 +23,16 @@ export interface Measurement {
 export interface CaptureFrame extends Measurement {
   blob: Blob;
 }
+export interface Redaction extends Rect {
+  id: string;
+}
+export type RedactionChange = { add: Redaction } | { remove: string };
 export interface CaptureEdits {
   crop: Rect;
   layout: Layout;
   quality: Quality;
   regions: Record<RegionLayout, { rects: Rect[]; source: PageSource }>;
+  redactions?: Redaction[];
 }
 export interface CaptureRecord {
   id: string;

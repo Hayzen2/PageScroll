@@ -1,4 +1,4 @@
-import type { CaptureEdits, CaptureRecord, CaptureSummary } from '../types/capture.js';
+import type { CaptureEdits, CaptureRecord, CaptureSummary, Redaction, RedactionChange } from '../types/capture.js';
 /* Shared local capture storage. No network access is used. */
 export const DB_NAME = 'pagescroll-local-v1';
 const CAPTURES = 'captures';
@@ -72,16 +72,26 @@ export async function recoverCaptureCheckpoints() {
   );
   return count;
 }
-export async function saveCaptureEdits(id: string, edits: CaptureEdits): Promise<boolean> {
-  const record = await dbRequest<CaptureRecord | undefined>('readwrite', store => {
+export async function saveCaptureEdits(
+  id: string,
+  edits: Omit<CaptureEdits, 'redactions'>,
+  change?: RedactionChange,
+): Promise<Redaction[] | undefined> {
+  let redactions: Redaction[] | undefined;
+  await dbRequest<CaptureRecord | undefined>('readwrite', store => {
     const request = store.get(id) as IDBRequest<CaptureRecord | undefined>;
     request.onsuccess = () => {
       const capture = request.result;
-      if (capture) store.put({ ...capture, edits });
+      if (!capture) return;
+      redactions = capture.edits?.redactions ?? [];
+      if (change) {
+        redactions = 'add' in change ? [...redactions, change.add] : redactions.filter(box => box.id !== change.remove);
+      }
+      store.put({ ...capture, edits: { ...edits, redactions } });
     };
     return request;
   });
-  return !!record;
+  return redactions;
 }
 export const deleteCapture = (id: string) => dbRequest('readwrite', s => s.delete(id));
 // Read only metadata and a reference to the first frame. No image decoding here.

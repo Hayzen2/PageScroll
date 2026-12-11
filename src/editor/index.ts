@@ -1,4 +1,12 @@
-import type { CaptureEdits, CaptureRecord, Rect, PageSource, Tile } from '../types/capture.js';
+import type {
+  CaptureEdits,
+  CaptureRecord,
+  Rect,
+  PageSource,
+  Redaction,
+  RedactionChange,
+  Tile,
+} from '../types/capture.js';
 import type { ExportWorker, Layout, PagePlan, RegionLayout } from '../types/export.js';
 import { documentPageState } from '../shared/document-pages.js';
 import { captureWarning } from '../shared/capture-warning.js';
@@ -18,6 +26,7 @@ const params = new URLSearchParams(location.search);
 const controls = [
   'cropMode',
   'reset',
+  'redactMode',
   'png',
   'pdf',
   'x',
@@ -31,6 +40,8 @@ const controls = [
 ] as const;
 type Point = { x: number; y: number };
 interface Drag {
+  pointerId: number;
+  tool: 'crop' | 'page' | 'redact';
   start: Point;
   cx: number;
   cy: number;
@@ -52,17 +63,19 @@ let record: CaptureRecord | null | undefined,
   H = 0;
 let area: Rect,
   mode = false,
+  redacting = false,
+  redactions: Redaction[] = [],
   drag: Drag | null = null,
   busy = false,
   autoFrame = 0;
 let pendingEdit = Promise.resolve();
 let editRevision = 0;
 let exportController: AbortController | undefined;
-function saveEdits() {
+function saveEdits(change?: RedactionChange) {
   if (!record || !area) return;
   const id = record.id;
   const revision = ++editRevision;
-  const edits: CaptureEdits = structuredClone({
+  const edits = structuredClone({
     crop: area,
     layout: $('layout').value as Layout,
     quality: selectedQuality(),
@@ -70,10 +83,15 @@ function saveEdits() {
   });
   $('editsStatus').textContent = 'Saving edits…';
   pendingEdit = pendingEdit.then(async () => {
-    if (revision !== editRevision) return;
+    if (revision !== editRevision && !change) return;
     try {
-      const saved = await saveCaptureEdits(id, edits);
-      if (revision === editRevision) $('editsStatus').textContent = saved ? 'Edits saved.' : 'Capture was deleted.';
+      const saved = await saveCaptureEdits(id, edits, change);
+      if (revision !== editRevision) return;
+      if (saved && (saved.length !== redactions.length || saved.some((box, i) => box.id !== redactions[i]?.id))) {
+        redactions = saved;
+        refreshRedactions();
+      }
+      $('editsStatus').textContent = saved ? 'Edits saved.' : 'Capture was deleted.';
     } catch {
       if (revision === editRevision) $('editsStatus').textContent = 'Could not save edits.';
     }
@@ -85,6 +103,7 @@ function status(text: string, error = false) {
 }
 function enable() {
   for (const id of controls) $(id).disabled = busy || !record;
+  $('undoRedaction').disabled = busy || !record || !redactions.length;
   for (const id of ['findPages', 'markPage'] as const)
     $(id).disabled = busy || !record || (id === 'findPages' && !!edgeWorker);
   for (const id of ['undoPage', 'clearPages'] as const) $(id).disabled = busy || !record || !docRects.length;
@@ -123,13 +142,50 @@ function cropSet(x: number, y: number, w: number, h: number) {
     updateSelected();
   } else scheduleSizes();
 }
+function updateDragMode() {
+  const selecting = mode || marking || redacting;
+  $('preview').classList.toggle('cursor-crosshair', selecting);
+  $('preview').classList.toggle('touch-none', selecting);
+}
 function setMode(on: boolean) {
   mode = on;
-  $('preview').classList.toggle('cursor-crosshair', on || marking);
-  $('preview').classList.toggle('touch-none', on || marking);
+  updateDragMode();
   $('cropMode').setAttribute('aria-pressed', String(on));
   cropSet(area.x, area.y, area.w, area.h);
   status(on ? 'Drag over the screenshot to choose a crop.' : 'Ready to download.');
+}
+function setRedacting(on: boolean) {
+  if (on) {
+    setMarking(false);
+    if (mode) setMode(false);
+    if (edgeWorker) {
+      stopEdges();
+      scheduleSizes();
+    }
+  }
+  redacting = on;
+  $('redactMode').setAttribute('aria-pressed', String(on));
+  updateDragMode();
+}
+function renderRedactions() {
+  const boxes = redactions.map(box => {
+    const el = document.createElement('div');
+    el.className = 'absolute bg-black';
+    Object.assign(el.style, {
+      left: (100 * box.x) / W + '%',
+      top: (100 * box.y) / H + '%',
+      width: (100 * box.w) / W + '%',
+      height: (100 * box.h) / H + '%',
+    });
+    return el;
+  });
+  $('redactionBoxes').replaceChildren(...boxes);
+  $('undoRedaction').disabled = busy || !boxes.length;
+}
+function refreshRedactions() {
+  renderRedactions();
+  sizeController.invalidate();
+  scheduleSizes();
 }
 /** Errors a reload can't fix (bad link, deleted capture) hide "Try again". */
 let retryable = true;
@@ -165,6 +221,7 @@ async function init() {
     $('layout').value = 'document';
   const edits = record.edits;
   if (edits) {
+    redactions = edits.redactions ?? [];
     Object.assign(regionCache, edits.regions);
     activeRegionLayout = isRegionLayout(edits.layout) ? edits.layout : 'document';
     ({ rects: docRects, source: pageSource } = regionCache[activeRegionLayout]);
@@ -173,6 +230,7 @@ async function init() {
     if (quality) quality.checked = true;
   }
   updatePageTools();
+  renderRedactions();
   $('preview').style.aspectRatio = `${W} / ${H}`;
   applyZoom();
   setStatusText(
@@ -221,7 +279,7 @@ function dragRect() {
 function updateDrag() {
   if (!drag) return;
   const r = dragRect();
-  if (marking) {
+  if (drag.tool !== 'crop') {
     const el = $('selection');
     Object.assign(el.style, {
       left: (100 * r.x) / W + '%',
@@ -246,21 +304,28 @@ function autoScroll() {
   autoFrame = requestAnimationFrame(autoScroll);
 }
 $('preview').addEventListener('pointerdown', e => {
-  if ((!mode && !marking) || busy || e.button !== 0) return;
+  if ((!mode && !marking && !redacting) || busy || drag || e.button !== 0) return;
   e.preventDefault();
-  drag = { start: point(e.clientX, e.clientY), cx: e.clientX, cy: e.clientY, previous: { ...area } };
+  drag = {
+    pointerId: e.pointerId,
+    tool: redacting ? 'redact' : marking ? 'page' : 'crop',
+    start: point(e.clientX, e.clientY),
+    cx: e.clientX,
+    cy: e.clientY,
+    previous: { ...area },
+  };
   $('preview').setPointerCapture(e.pointerId);
   autoFrame = requestAnimationFrame(autoScroll);
 });
 $('preview').addEventListener('pointermove', e => {
-  if (drag) {
+  if (drag?.pointerId === e.pointerId) {
     drag.cx = e.clientX;
     drag.cy = e.clientY;
     updateDrag();
   }
 });
 function finishDrag(e: PointerEvent) {
-  if (!drag) return;
+  if (drag?.pointerId !== e.pointerId) return;
   const d = drag;
   drag.cx = e.clientX;
   drag.cy = e.clientY;
@@ -268,7 +333,20 @@ function finishDrag(e: PointerEvent) {
   const r = dragRect();
   drag = null;
   cancelAnimationFrame(autoFrame);
-  if (marking) {
+  const start = pointToScreen(d.start);
+  const moved = Math.abs(e.clientX - start.x) >= 3 || Math.abs(e.clientY - start.y) >= 3;
+  if (d.tool === 'redact') {
+    cropSet(d.previous.x, d.previous.y, d.previous.w, d.previous.h);
+    if (e.type !== 'pointercancel' && moved) {
+      const box = { ...r, id: crypto.randomUUID() };
+      redactions.push(box);
+      refreshRedactions();
+      saveEdits({ add: box });
+      status('Redaction added. Drag to add another, or select Redact to finish.');
+    }
+    return;
+  }
+  if (d.tool === 'page') {
     if (e.type !== 'pointercancel' && r.w >= 20 && r.h >= 20) {
       if (docRects.some(p => r.y < p.y + p.h && r.y + r.h > p.y)) {
         status('Pages must not overlap vertically. Remove or clear existing pages first.', true);
@@ -283,11 +361,7 @@ function finishDrag(e: PointerEvent) {
     pagesChanged();
     return;
   }
-  if (
-    e.type === 'pointercancel' ||
-    (Math.abs(e.clientX - pointToScreen(d.start).x) < 3 && Math.abs(e.clientY - pointToScreen(d.start).y) < 3)
-  )
-    cropSet(d.previous.x, d.previous.y, d.previous.w, d.previous.h);
+  if (e.type === 'pointercancel' || !moved) cropSet(d.previous.x, d.previous.y, d.previous.w, d.previous.h);
   else saveEdits();
 }
 function pointToScreen(p: Point) {
@@ -304,13 +378,28 @@ $('preview').addEventListener('pointercancel', e => {
 });
 $('cropMode').onclick = () => {
   setMarking(false);
+  setRedacting(false);
   setMode(!mode);
 };
 $('reset').onclick = () => {
   setMarking(false);
+  setRedacting(false);
   cropSet(0, 0, W, H);
   setMode(false);
   saveEdits();
+};
+$('redactMode').onclick = () => {
+  if (drag) return;
+  setRedacting(!redacting);
+  status(redacting ? 'Drag over sensitive details to add a black box.' : 'Redaction selection finished.');
+};
+$('undoRedaction').onclick = () => {
+  const box = redactions.pop();
+  if (!box) return;
+  refreshRedactions();
+  saveEdits({ remove: box.id });
+  if ($('undoRedaction').disabled) $('redactMode').focus();
+  status('Redaction removed.');
 };
 for (const k of ['x', 'y', 'w', 'h'] as const)
   $(k).addEventListener('change', () => {
@@ -380,14 +469,14 @@ function stopEdges() {
 function setMarking(on: boolean) {
   const canceledDetection = on && !!edgeWorker;
   if (on) {
+    setRedacting(false);
     stopEdges();
     if (mode) setMode(false);
   }
   marking = on;
   if (!on && !mode && area && area.x === 0 && area.y === 0 && area.w === W && area.h === H)
     $('selection').hidden = true;
-  $('preview').classList.toggle('cursor-crosshair', on || mode);
-  $('preview').classList.toggle('touch-none', on || mode);
+  updateDragMode();
   $('markPage').setAttribute('aria-pressed', String(on));
   updatePageTools();
   if (canceledDetection && area) scheduleSizes();
@@ -494,7 +583,7 @@ const sizeController = createSizeController({
   getArea: () => area,
   getLayout: () => $('layout').value as Layout,
   getPages: () => docRects,
-  getTiles: () => ({ tiles, W }),
+  getTiles: () => ({ tiles, W, redactions }),
   getPlan,
   getDocumentState,
   isBusy: () => busy || !!drag,
@@ -540,6 +629,7 @@ function download(blob: Blob, ext: string) {
 async function exportFile(type: 'png' | 'pdf') {
   if (busy || !record || drag) return;
   setMarking(false);
+  setRedacting(false);
   const recalculate = sizeController.pending;
   const resumeEdges = !!edgeWorker;
   cancelSizes();
@@ -553,10 +643,12 @@ async function exportFile(type: 'png' | 'pdf') {
     quality = selectedQuality();
   stopEdges();
   try {
+    await pendingEdit;
+    controller.signal.throwIfAborted();
     if (type === 'png') {
       status('Preparing PNG…');
       const blob = await requestFile(
-        { type: 'png', tiles, W, area: a },
+        { type: 'png', tiles, W, redactions, area: a },
         m => status(`Preparing PNG part ${m.page} of ${m.pages}…`),
         controller.signal,
       );
@@ -567,7 +659,7 @@ async function exportFile(type: 'png' | 'pdf') {
     } else {
       status('Preparing PDF…');
       const blob = await requestFile(
-        { type: 'pdf', tiles, W, plan: validPlan(a, layout), quality },
+        { type: 'pdf', tiles, W, redactions, plan: validPlan(a, layout), quality },
         m => status(`Preparing PDF page ${m.page} of ${m.pages}…`),
         controller.signal,
       );

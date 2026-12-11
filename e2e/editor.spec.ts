@@ -1,5 +1,8 @@
 import { test, expect, seed, sample, cls, screenshotPath } from './fixtures.js';
 import type { Page } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
+import { inflateSync } from 'node:zlib';
+import type * as Raster from '../src/workers/raster.js';
 
 async function openEditor(page: Page, open: (path: string) => Promise<Page>, id = 'a') {
   await open('library.html');
@@ -41,6 +44,36 @@ test('a missing capture shows an error with ways forward', async ({ page, open }
   );
   // Reloading can't bring back a deleted capture, so retry isn't offered.
   await expect(page.getByRole('button', { name: 'Try again' })).toBeHidden();
+});
+
+test('scaled rendering does not sample sensitive source pixels outside a redaction', async ({ page, open }) => {
+  await open('popup.html');
+  const pixels = await page.evaluate(async () => {
+    const { raster } = (await import(new URL('/workers/raster.js', location.href).href)) as typeof Raster;
+    const tiles = [];
+    for (const [start, end] of [
+      [0, 4],
+      [4, 15],
+    ]) {
+      const canvas = new OffscreenCanvas(10, end - start);
+      const context = canvas.getContext('2d')!;
+      context.fillStyle = '#fff';
+      context.fillRect(0, 0, 10, end - start);
+      if (start === 4) {
+        context.fillStyle = '#f00';
+        context.fillRect(0, 1, 10, 1);
+      }
+      tiles.push({ start, end, sx: 0, sy: 0, sw: 10, sh: end - start, blob: await canvas.convertToBlob() });
+    }
+    const canvas = await raster(tiles, 10, 0, 0, 10, 15, 0.6, {
+      redactions: [{ x: 0, y: 5, w: 10, h: 1 }],
+    });
+    const context = canvas.getContext('2d')!;
+    return [[...context.getImageData(2, 2, 1, 1).data], [...context.getImageData(2, 3, 1, 1).data]];
+  });
+  expect(pixels[0][0]).toBe(pixels[0][1]);
+  expect(pixels[0][1]).toBe(pixels[0][2]);
+  expect(pixels[1]).toEqual([0, 0, 0, 255]);
 });
 
 test.describe('loaded capture', () => {
@@ -132,6 +165,64 @@ test.describe('loaded capture', () => {
     expect((await png).suggestedFilename()).toMatch(/\.png$/);
   });
 
+  test('saves a redaction and burns it into PNG and lossless PDF pixels', async ({ page }) => {
+    const staleEditor = await page.context().newPage();
+    await staleEditor.goto(page.url());
+    await expect(staleEditor.locator('#preview')).toBeVisible();
+    await page.bringToFront();
+    await page.getByRole('button', { name: 'Redact', exact: true }).click();
+    const preview = page.locator('#preview');
+    const box = (await preview.boundingBox())!;
+    const scale = box.width / 800;
+    await page.mouse.move(box.x + 10 * scale, box.y + 10 * scale);
+    await page.mouse.down();
+    await page.keyboard.press('Space');
+    await page.mouse.move(box.x + 75 * scale, box.y + 55 * scale, { steps: 4 });
+    await page.mouse.up();
+    await expect(page.locator('#redactionBoxes > *')).toHaveCount(1);
+    await expect(page.getByText('Edits saved.')).toBeVisible();
+    await staleEditor.getByRole('combobox', { name: 'PDF pages' }).selectOption('letter');
+    await expect(staleEditor.getByText('Edits saved.')).toBeVisible();
+    await staleEditor.close();
+    await page.reload();
+    await expect(page.locator('#redactionBoxes > *')).toHaveCount(1);
+    const png = page.waitForEvent('download');
+    await page.getByRole('button', { name: 'Download PNG' }).click();
+    const pngBytes = await readFile(await (await png).path());
+    const pngPixels = await page.evaluate(
+      async bytes => {
+        const image = await createImageBitmap(new Blob([new Uint8Array(bytes)], { type: 'image/png' }));
+        const canvas = new OffscreenCanvas(image.width, image.height);
+        const context = canvas.getContext('2d')!;
+        context.drawImage(image, 0, 0);
+        image.close();
+        return [25, 90].map(x => Array.from(context.getImageData(x, 25, 1, 1).data));
+      },
+      [...pngBytes],
+    );
+    expect(pngPixels).toEqual([
+      [0, 0, 0, 255],
+      [255, 255, 255, 255],
+    ]);
+
+    await page.getByRole('combobox', { name: 'PDF pages' }).selectOption('a4');
+    const pdf = page.waitForEvent('download');
+    await page.getByRole('button', { name: 'Download PDF' }).click();
+    const pdfBytes = await readFile(await (await pdf).path());
+    const stream = pdfBytes.indexOf('stream\n') + 'stream\n'.length;
+    const header = pdfBytes.subarray(0, stream).toString();
+    expect(header).toMatch(/\/Filter \/FlateDecode/);
+    const length = Number(header.match(/\/Length (\d+) >>\nstream\n$/)?.[1]);
+    const rgb = inflateSync(pdfBytes.subarray(stream, stream + length));
+    expect([25, 90].map(x => [...rgb.subarray((800 * 25 + x) * 3, (800 * 25 + x) * 3 + 3)])).toEqual([
+      [0, 0, 0],
+      [255, 255, 255],
+    ]);
+
+    await page.getByRole('button', { name: 'Undo redaction' }).click();
+    await expect(page.locator('#redactionBoxes > *')).toHaveCount(0);
+  });
+
   test('page tools keep their size; clearing pages offers A4 in the same place', async ({ page }) => {
     await expect(page.getByRole('combobox', { name: 'PDF pages' })).toHaveValue('document');
     const add = page.locator('#markPage');
@@ -194,7 +285,7 @@ test.describe('loaded capture', () => {
     }
   });
 
-  test('keyboard order: back, delete, crop tools, zoom, then export settings', async ({ page }) => {
+  test('keyboard reaches the library, delete, crop, redaction, and zoom controls in order', async ({ page }) => {
     await page.keyboard.press('Tab');
     await expect(page.getByRole('link', { name: 'Library' })).toBeFocused();
     await page.keyboard.press('Tab');
@@ -205,6 +296,8 @@ test.describe('loaded capture', () => {
     await expect(page.locator('#cropMode')).toHaveAttribute('aria-pressed', 'true');
     await page.keyboard.press('Tab');
     await expect(page.locator('#reset')).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(page.getByRole('button', { name: 'Redact', exact: true })).toBeFocused();
     await page.keyboard.press('Tab');
     await expect(page.getByRole('combobox', { name: 'Zoom' })).toBeFocused();
   });

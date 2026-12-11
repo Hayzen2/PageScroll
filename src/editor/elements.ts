@@ -5,6 +5,8 @@ interface Elements {
   delete: HTMLButtonElement;
   cropMode: HTMLButtonElement;
   reset: HTMLButtonElement;
+  redactMode: HTMLButtonElement;
+  undoRedaction: HTMLButtonElement;
   zoom: HTMLSelectElement;
   workspace: HTMLDivElement;
   loading: HTMLDivElement;
@@ -13,6 +15,7 @@ interface Elements {
   retry: HTMLButtonElement;
   preview: HTMLDivElement;
   tiles: HTMLDivElement;
+  redactionBoxes: HTMLDivElement;
   pageOutlines: HTMLDivElement;
   selection: HTMLDivElement;
   selectionSize: HTMLSpanElement;
