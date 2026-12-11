@@ -1,6 +1,58 @@
 import type { CaptureRecord, Tile } from '../types/capture.js';
 import { recoverDocumentPages } from '../shared/document-pages.js';
 import { clamp } from '../shared/format.js';
+
+async function imageDimensions(blob: Blob) {
+  // Capture frames are PNG; the IHDR gives their dimensions without decoding the pixels.
+  const header = new DataView(await blob.slice(0, 24).arrayBuffer());
+  if (
+    header.byteLength === 24 &&
+    header.getUint32(0) === 0x89504e47 &&
+    header.getUint32(4) === 0x0d0a1a0a &&
+    header.getUint32(12) === 0x49484452
+  ) {
+    const width = header.getUint32(16);
+    const height = header.getUint32(20);
+    if (width && height) return { width, height };
+  }
+  const legacy = await createImageBitmap(blob);
+  try {
+    return { width: legacy.width, height: legacy.height };
+  } finally {
+    legacy.close();
+  }
+}
+
+function watchPreviewTiles(
+  container: HTMLElement,
+  previews: Map<HTMLElement, { image: HTMLImageElement; blob: Blob }>,
+) {
+  function unload(image: HTMLImageElement) {
+    const url = image.getAttribute('src');
+    if (!url) return;
+    image.removeAttribute('src');
+    URL.revokeObjectURL(url);
+  }
+  const observer = new IntersectionObserver(
+    entries => {
+      for (const entry of entries) {
+        const preview = previews.get(entry.target as HTMLElement);
+        if (!preview) continue;
+        if (entry.isIntersecting) {
+          if (!preview.image.hasAttribute('src')) preview.image.src = URL.createObjectURL(preview.blob);
+        } else unload(preview.image);
+      }
+    },
+    { root: container.closest('#workspace'), rootMargin: '400px 0px' },
+  );
+  for (const item of previews.keys()) observer.observe(item);
+  window.addEventListener('pagehide', event => {
+    if (event.persisted) return;
+    observer.disconnect();
+    for (const { image } of previews.values()) unload(image);
+  });
+}
+
 export async function buildPreview(
   record: CaptureRecord,
   container: HTMLElement,
@@ -12,13 +64,15 @@ export async function buildPreview(
     W = 0,
     H = 0;
   const tiles: Tile[] = [];
+  const previews = new Map<HTMLElement, { image: HTMLImageElement; blob: Blob }>();
+  const fragment = document.createDocumentFragment();
   // Convert frame coordinates to a single native-pixel coordinate system. Preview and exports use the same tile boundaries.
   for (const [index, frame] of record.frames.entries()) {
     onProgress(index + 1, record.frames.length);
-    const bmp = await createImageBitmap(frame.blob);
+    const { width, height } = await imageDimensions(frame.blob);
     if (!scaleX) {
-      scaleX = bmp.width / frame.innerW;
-      scaleY = bmp.height / frame.innerH;
+      scaleX = width / frame.innerW;
+      scaleY = height / frame.innerH;
       W = Math.max(1, Math.round(record.width * scaleX));
       H = Math.max(1, Math.round(record.height * scaleY));
     }
@@ -27,37 +81,33 @@ export async function buildPreview(
     if (end > start) {
       const sx = Math.round((frame.left || 0) * scaleX),
         sy = Math.round((frame.top || 0) * scaleY) + Math.max(0, start - Math.round(frame.y * scaleY)),
-        sw = Math.min(bmp.width - sx, Math.round(frame.w * scaleX)),
-        sh = Math.min(bmp.height - sy, end - start);
-      if (sh <= 0) {
-        bmp.close();
-        continue;
-      }
+        sw = Math.min(width - sx, Math.round(frame.w * scaleX)),
+        sh = Math.min(height - sy, end - start);
+      if (sw <= 0 || sh <= 0) continue;
       const t = { start, end, sx, sy, sw, sh, blob: frame.blob };
       tiles.push(t);
       lastEnd = end;
-      const c = document.createElement('canvas');
-      c.width = W;
-      c.height = end - start;
-      const ctx = c.getContext('2d');
-      if (!ctx) throw new Error('Canvas context unavailable.');
-      ctx.drawImage(bmp, sx, sy, sw, sh, 0, 0, c.width, c.height);
-      const previewBlob = await new Promise<Blob>((resolve, reject) =>
-        c.toBlob(blob => (blob ? resolve(blob) : reject(new Error('Preview image encoding failed.'))), 'image/png'),
-      );
-      const img = document.createElement('img');
-      img.alt = '';
-      img.style.top = (100 * start) / H + '%';
-      img.style.height = (100 * (end - start)) / H + '%';
-      const url = URL.createObjectURL(previewBlob);
-      img.onload = img.onerror = () => URL.revokeObjectURL(url);
-      img.src = url;
-      container.append(img);
-      c.width = c.height = 1;
+      const wrapper = document.createElement('div');
+      wrapper.className = 'absolute w-full overflow-hidden';
+      wrapper.style.top = (100 * start) / H + '%';
+      wrapper.style.height = (100 * (end - start)) / H + '%';
+      // The wrapper clips the source frame to the same pixels the export worker draws.
+      const image = document.createElement('img');
+      image.alt = '';
+      image.className = 'absolute max-w-none';
+      image.decoding = 'async';
+      image.style.left = (-100 * sx) / sw + '%';
+      image.style.top = (-100 * sy) / sh + '%';
+      image.style.width = (100 * width) / sw + '%';
+      image.style.height = (100 * height) / sh + '%';
+      wrapper.append(image);
+      fragment.append(wrapper);
+      previews.set(wrapper, { image, blob: frame.blob });
     }
-    bmp.close();
   }
   if (!tiles.length) throw new Error('No usable screenshot tiles.');
+  container.append(fragment);
+  watchPreviewTiles(container, previews);
   const recovered = recoverDocumentPages(record);
   const docRects = recovered.pages
     .map(p => {
