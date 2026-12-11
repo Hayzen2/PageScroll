@@ -84,9 +84,10 @@ export async function saveCaptureEdits(
       const capture = request.result;
       if (!capture) return;
       redactions = capture.edits?.redactions ?? [];
-      if (change) {
-        redactions = 'add' in change ? [...redactions, change.add] : redactions.filter(box => box.id !== change.remove);
-      }
+      if (change && 'add' in change) redactions = [...redactions, change.add];
+      if (change && 'update' in change)
+        redactions = redactions.map(box => (box.id === change.update.id ? change.update : box));
+      if (change && 'remove' in change) redactions = redactions.filter(box => box.id !== change.remove);
       store.put({ ...capture, edits: { ...edits, redactions } });
     };
     return request;

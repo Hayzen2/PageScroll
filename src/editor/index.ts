@@ -71,6 +71,8 @@ let area: Rect,
 let pendingEdit = Promise.resolve();
 let editRevision = 0;
 let exportController: AbortController | undefined;
+const redactionInputs = { x: 'redactionX', y: 'redactionY', w: 'redactionW', h: 'redactionH' } as const;
+const coordinateKeys = ['x', 'y', 'w', 'h'] as const;
 function saveEdits(change?: RedactionChange) {
   if (!record || !area) return;
   const id = record.id;
@@ -87,7 +89,13 @@ function saveEdits(change?: RedactionChange) {
     try {
       const saved = await saveCaptureEdits(id, edits, change);
       if (revision !== editRevision) return;
-      if (saved && (saved.length !== redactions.length || saved.some((box, i) => box.id !== redactions[i]?.id))) {
+      if (
+        saved &&
+        (saved.length !== redactions.length ||
+          saved.some(
+            (box, i) => box.id !== redactions[i]?.id || coordinateKeys.some(key => box[key] !== redactions[i]?.[key]),
+          ))
+      ) {
         redactions = saved;
         refreshRedactions();
       }
@@ -104,6 +112,7 @@ function status(text: string, error = false) {
 function enable() {
   for (const id of controls) $(id).disabled = busy || !record;
   $('undoRedaction').disabled = busy || !record || !redactions.length;
+  $('redactionFields').disabled = busy || !record;
   for (const id of ['findPages', 'markPage'] as const)
     $(id).disabled = busy || !record || (id === 'findPages' && !!edgeWorker);
   for (const id of ['undoPage', 'clearPages'] as const) $(id).disabled = busy || !record || !docRects.length;
@@ -115,10 +124,14 @@ function getPlan(a: Rect, layout: Layout): PagePlan[] {
     ? documentPlan(layout === activeRegionLayout ? docRects : regionCache[layout].rects, a)
     : pdfPlan(a.w, a.h, layout).map(p => ({ ...p, x: a.x, y: a.y + p.start, w: a.w }));
 }
-function cropSet(x: number, y: number, w: number, h: number) {
+function boundedRect({ x, y, w, h }: Rect): Rect {
   x = clamp(Math.round(x), 0, W - 1);
   y = clamp(Math.round(y), 0, H - 1);
-  area = { x, y, w: clamp(Math.round(w), 1, W - x), h: clamp(Math.round(h), 1, H - y) };
+  return { x, y, w: clamp(Math.round(w), 1, W - x), h: clamp(Math.round(h), 1, H - y) };
+}
+function cropSet(x: number, y: number, w: number, h: number) {
+  area = boundedRect({ x, y, w, h });
+  ({ x, y } = area);
   const pngLimit = maxCanvasHeight(area.w);
   const split = pngLimit > 0 && area.h > pngLimit;
   $('png').textContent = split ? 'Download split PNGs' : 'Download PNG';
@@ -167,10 +180,26 @@ function setRedacting(on: boolean) {
   $('redactMode').setAttribute('aria-pressed', String(on));
   updateDragMode();
 }
+function selectedRedaction() {
+  return redactions.find(box => box.id === $('redactionPicker').value);
+}
+let newRedactionId: string | undefined;
 function renderRedactions() {
+  const picker = $('redactionPicker');
+  const selected = redactions.find(box => box.id === (newRedactionId ?? picker.value)) ?? redactions[0];
+  newRedactionId = undefined;
+  picker.replaceChildren(...redactions.map((box, i) => new Option(`Redaction ${i + 1}`, box.id)));
+  $('redactionEmpty').hidden = !!selected;
+  $('redactionFields').hidden = !selected;
+  if (selected) {
+    picker.value = selected.id;
+    for (const key of coordinateKeys) $(redactionInputs[key]).value = String(selected[key]);
+  }
   const boxes = redactions.map(box => {
     const el = document.createElement('div');
     el.className = 'absolute bg-black';
+    if ($('redactionPanel').open && selected?.id === box.id)
+      el.classList.add('outline-2', 'outline-offset-2', 'outline-mark');
     Object.assign(el.style, {
       left: (100 * box.x) / W + '%',
       top: (100 * box.y) / H + '%',
@@ -340,6 +369,7 @@ function finishDrag(e: PointerEvent) {
     if (e.type !== 'pointercancel' && moved) {
       const box = { ...r, id: crypto.randomUUID() };
       redactions.push(box);
+      newRedactionId = box.id;
       refreshRedactions();
       saveEdits({ add: box });
       status('Redaction added. Drag to add another, or select Redact to finish.');
@@ -393,14 +423,43 @@ $('redactMode').onclick = () => {
   setRedacting(!redacting);
   status(redacting ? 'Drag over sensitive details to add a black box.' : 'Redaction selection finished.');
 };
-$('undoRedaction').onclick = () => {
-  const box = redactions.pop();
-  if (!box) return;
+function removeRedaction(box: Redaction) {
+  redactions = redactions.filter(item => item.id !== box.id);
   refreshRedactions();
   saveEdits({ remove: box.id });
-  if ($('undoRedaction').disabled) $('redactMode').focus();
   status('Redaction removed.');
+}
+$('undoRedaction').onclick = () => {
+  const box = redactions.at(-1);
+  if (!box) return;
+  removeRedaction(box);
+  if ($('undoRedaction').disabled) $('redactMode').focus();
 };
+$('removeRedaction').onclick = () => {
+  const box = selectedRedaction();
+  if (!box) return;
+  removeRedaction(box);
+  if (redactions.length) $('redactionPicker').focus();
+  else $('redactionPanel').querySelector('summary')?.focus();
+};
+$('redactionPicker').onchange = renderRedactions;
+$('redactionPanel').ontoggle = renderRedactions;
+for (const key of coordinateKeys) {
+  const input = $(redactionInputs[key]);
+  input.onchange = () => {
+    const box = selectedRedaction();
+    if (!box) return;
+    if (!Number.isFinite(input.valueAsNumber)) {
+      input.value = String(box[key]);
+      return;
+    }
+    const update = { ...boundedRect({ ...box, [key]: input.valueAsNumber }), id: box.id };
+    redactions = redactions.map(item => (item.id === box.id ? update : item));
+    refreshRedactions();
+    saveEdits({ update });
+    status('Redaction updated.');
+  };
+}
 for (const k of ['x', 'y', 'w', 'h'] as const)
   $(k).addEventListener('change', () => {
     const v = { ...area };

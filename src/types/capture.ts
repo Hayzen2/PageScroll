@@ -26,7 +26,7 @@ export interface CaptureFrame extends Measurement {
 export interface Redaction extends Rect {
   id: string;
 }
-export type RedactionChange = { add: Redaction } | { remove: string };
+export type RedactionChange = { add: Redaction } | { update: Redaction } | { remove: string };
 export interface CaptureEdits {
   crop: Rect;
   layout: Layout;

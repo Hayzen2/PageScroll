@@ -109,8 +109,8 @@ test.describe('loaded capture', () => {
 
   test('exact coordinates update the estimate', async ({ page }) => {
     await page.getByText('Crop coordinates').click();
-    await page.getByLabel('Height').fill('900');
-    await page.getByLabel('Height').press('Tab');
+    await page.getByLabel('Height', { exact: true }).fill('900');
+    await page.getByLabel('Height', { exact: true }).press('Tab');
     await expect(page.locator('#estimate')).toContainText('800 × 900 px');
     await page.getByRole('combobox', { name: 'PDF pages' }).selectOption('long');
     await expect(page.locator('#estimate')).toHaveText('1 PDF page · 800 × 900 px');
@@ -120,8 +120,8 @@ test.describe('loaded capture', () => {
     await page.goto('editor.html?id=b');
     await page.getByRole('button', { name: 'Clear all' }).click();
     await page.getByText('Crop coordinates').click();
-    await page.getByLabel('Height').fill('900');
-    await page.getByLabel('Height').press('Tab');
+    await page.getByLabel('Height', { exact: true }).fill('900');
+    await page.getByLabel('Height', { exact: true }).press('Tab');
     await page.getByRole('combobox', { name: 'PDF pages' }).selectOption('letter');
     await page.getByRole('radio', { name: /Balanced/ }).check();
     await expect(page.getByText('Edits saved.')).toBeVisible();
@@ -221,6 +221,42 @@ test.describe('loaded capture', () => {
 
     await page.getByRole('button', { name: 'Undo redaction' }).click();
     await expect(page.locator('#redactionBoxes > *')).toHaveCount(0);
+  });
+
+  test('selects, resizes, and removes an earlier redaction without changing later boxes', async ({ page }) => {
+    await page.getByRole('button', { name: 'Redact', exact: true }).click();
+    const preview = (await page.locator('#preview').boundingBox())!;
+    const scale = preview.width / 800;
+    for (const x of [10, 110]) {
+      await page.mouse.move(preview.x + x * scale, preview.y + 10 * scale);
+      await page.mouse.down();
+      await page.mouse.move(preview.x + (x + 60) * scale, preview.y + 55 * scale);
+      await page.mouse.up();
+    }
+    const boxes = page.locator('#redactionBoxes > *');
+    await expect(boxes).toHaveCount(2);
+    const laterBox = await boxes.nth(1).getAttribute('style');
+    await page.getByText('Edit redactions', { exact: true }).click();
+    const picker = page.getByRole('combobox', { name: 'Redaction', exact: true });
+    await picker.selectOption({ label: 'Redaction 1' });
+    const width = page.getByRole('spinbutton', { name: 'Redaction width' });
+    await width.fill('96');
+    await width.press('Tab');
+    await expect(boxes.first()).toHaveAttribute('style', /width: 12%/);
+    await expect(boxes.nth(1)).toHaveAttribute('style', laterBox!);
+    await expect(page.getByText('Edits saved.')).toBeVisible();
+    await page.reload();
+    await expect(boxes).toHaveCount(2);
+    await page.getByText('Edit redactions', { exact: true }).click();
+    await picker.selectOption({ label: 'Redaction 1' });
+    await expect(width).toHaveValue('96');
+    await page.getByRole('button', { name: 'Remove redaction' }).click();
+    await expect(boxes).toHaveCount(1);
+    await expect(boxes.first()).toHaveAttribute('style', laterBox!);
+    await expect(page.getByText('Edits saved.')).toBeVisible();
+    await page.reload();
+    await expect(boxes).toHaveCount(1);
+    await expect(boxes.first()).toHaveAttribute('style', laterBox!);
   });
 
   test('page tools keep their size; clearing pages offers A4 in the same place', async ({ page }) => {

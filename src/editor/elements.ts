@@ -16,6 +16,15 @@ interface Elements {
   preview: HTMLDivElement;
   tiles: HTMLDivElement;
   redactionBoxes: HTMLDivElement;
+  redactionPanel: HTMLDetailsElement;
+  redactionEmpty: HTMLParagraphElement;
+  redactionFields: HTMLFieldSetElement;
+  redactionPicker: HTMLSelectElement;
+  redactionX: HTMLInputElement;
+  redactionY: HTMLInputElement;
+  redactionW: HTMLInputElement;
+  redactionH: HTMLInputElement;
+  removeRedaction: HTMLButtonElement;
   pageOutlines: HTMLDivElement;
   selection: HTMLDivElement;
   selectionSize: HTMLSpanElement;
