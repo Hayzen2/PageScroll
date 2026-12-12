@@ -40,8 +40,9 @@ for (const regionLayout of ['document', 'content'] as const)
       count = 0,
       layout: Layout = regionLayout;
     const area = { x: 0, y: 0, w: 100, h: 140 };
+    const capture = {};
     const controller = createSizeController({
-      getCapture: () => ({}),
+      getCapture: () => capture,
       getArea: () => area,
       getLayout: () => layout,
       getPages: () => (count ? [area] : []),
@@ -81,14 +82,28 @@ for (const regionLayout of ['document', 'content'] as const)
     const worker = workers.at(-1);
     assert.ok(worker?.request && worker.onmessage);
     assert.equal(worker.request.type, 'sizes');
-    worker.onmessage({ data: { type: 'progress', done: 1, total: 4, page: 1, pages: 1, quality: 'lossless' } });
-    assert.equal(element('sizeProgress').value, 0.25);
-    worker.onmessage({ data: { type: 'size', quality: 'lossless', bytes: 2000000 } });
+    assert.equal(worker.request.quality, 'lossless');
+    worker.onmessage({ data: { type: 'progress', done: 1, total: 2, page: 1, pages: 2, quality: 'lossless' } });
+    assert.equal(element('sizeProgress').value, 0.5);
+    const file = new Blob([new Uint8Array(2000000)], { type: 'application/pdf' });
+    worker.onmessage({ data: { type: 'size', quality: 'lossless', bytes: file.size, file } });
     assert.equal(element('selectedSize').textContent, '2.00 MB');
     assert.equal(element('pdf').textContent, 'Download PDF');
     worker.onmessage({ data: { type: 'done' } });
     assert.equal(element('sizeProgress').style.visibility, 'hidden');
     assert.equal(element('sizeProgress').hidden, undefined);
+    assert.equal(controller.cachedPDF(controller.validPlan(area, layout), [], 'lossless'), file);
+    assert.equal(controller.cachedPDF(controller.validPlan(area, layout), [area], 'lossless'), undefined);
+    element('input[name="quality"]:checked').value = '0.82';
+    controller.schedule();
+    await new Promise(r => setTimeout(r, 220));
+    assert.deepEqual(workers.at(-1)?.request, {
+      type: 'sizes',
+      tiles: [],
+      W: 100,
+      plan: controller.validPlan(area, layout),
+      quality: '0.82',
+    });
     count = 0;
     layout = 'a4';
     controller.schedule();

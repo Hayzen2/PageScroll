@@ -28,7 +28,7 @@ export interface TileSource {
 }
 export type ExportRequest = TileSource &
   (
-    | { type: 'sizes'; plan: PagePlan[]; preferred: Quality }
+    | { type: 'sizes'; plan: PagePlan[]; quality: Quality }
     | { type: 'pdf'; plan: PagePlan[]; quality: Quality }
     | { type: 'edges'; H: number }
     | { type: 'content'; area: Rect }
@@ -37,7 +37,7 @@ export type ExportRequest = TileSource &
 export type ExportProgress = { type: 'exportProgress'; page: number; pages: number };
 export type ExportResponse =
   | { type: 'progress'; done: number; total: number; page: number; pages: number; quality: Quality }
-  | { type: 'size'; quality: Quality; bytes: number | null }
+  | { type: 'size'; quality: Quality; bytes: number | null; file?: Blob }
   | { type: 'edgeProgress'; done: number; total: number }
   | { type: 'edges'; rects: Rect[] }
   | ExportProgress

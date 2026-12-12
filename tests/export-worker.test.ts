@@ -96,13 +96,18 @@ test('worker returns exact PDF lengths for every quality and a PNG blob', async 
     assert.equal(messages.filter(m => m.type === 'error').length, 0, JSON.stringify(messages));
     return [...messages];
   };
-  const sizes = await send({ type: 'sizes', tiles, W: 100, plan, preferred: 'lossless' });
-  assert.equal(sizes.filter(m => m.type === 'progress').length, 8);
-  assert.equal(sizes.filter(m => m.type === 'size').length, 4);
-  for (const item of sizes.filter(m => m.type === 'size')) {
-    const file = (await send({ type: 'pdf', tiles, W: 100, plan, quality: item.quality })).find(m => m.type === 'file');
+  for (const quality of ['lossless', '0.98', '0.82', '0.65'] as const) {
+    const sizes = await send({ type: 'sizes', tiles, W: 100, plan, quality });
+    assert.equal(sizes.filter(m => m.type === 'progress').length, 2);
+    const measured = sizes.filter(m => m.type === 'size');
+    assert.equal(measured.length, 1);
+    const [item] = measured;
+    assert.equal(item.quality, quality);
+    const file = (await send({ type: 'pdf', tiles, W: 100, plan, quality })).find(m => m.type === 'file');
     assert.ok(file);
     assert.equal(file.blob.size, item.bytes);
+    assert.ok(item.file);
+    assert.deepEqual(await item.file.arrayBuffer(), await file.blob.arrayBuffer());
     assert.match(await file.blob.text(), /\/Type \/Pages \/Count 2/);
   }
   const png = (await send({ type: 'png', tiles, W: 100, area: { x: 0, y: 0, w: 100, h: 100 } })).find(

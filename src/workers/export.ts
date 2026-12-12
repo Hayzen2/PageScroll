@@ -6,67 +6,55 @@ const scope = self as unknown as {
   onmessage: ((event: MessageEvent<ExportRequest>) => Promise<void>) | null;
 };
 import { buildImagePDF } from '../shared/pdf-writer.js';
-import { QUALITY_VALUES } from '../shared/format.js';
 import { raster } from './raster.js';
 import { pageScale, encodeImage } from './image-encoding.js';
 import { findContentBlocks } from './content-blocks.js';
 import { findEdges } from './page-edges.js';
 import { maxCanvasHeight } from '../shared/canvas-limits.js';
 import { PngArchive } from './png-archive.js';
-async function sizes({ tiles, W, redactions }: TileSource, plan: PagePlan[], preferred: Quality) {
-  const first = QUALITY_VALUES.includes(preferred) ? preferred : 'lossless';
-  const order = [first, ...QUALITY_VALUES.filter(q => q !== first)],
-    descriptors: Record<Quality, PDFPage<{ byteLength: number }>[] | null> = {
-      lossless: [],
-      '0.98': [],
-      '0.82': [],
-      '0.65': [],
-    };
-  const total = plan.length * order.length;
-  let done = 0;
-  for (let i = 0; i < plan.length; i++) {
-    const p = plan[i],
-      scale = pageScale(p),
-      c = await raster(tiles, W, p.x, p.y, p.w, p.height, scale, { readback: scale === 1, redactions });
-    try {
-      for (const q of order) {
-        if (q === 'lossless' && scale < 1) descriptors[q] = null;
-        if (descriptors[q] !== null) {
-          const img = await encodeImage(c, q);
-          const image = img.rgb
-            ? { rgb: { byteLength: img.rgb.byteLength } }
-            : { jpeg: { byteLength: img.jpeg.byteLength } };
-          descriptors[q]!.push({ ...p, pixelW: c.width, pixelH: c.height, ...image });
-        }
-        done++;
-        scope.postMessage({ type: 'progress', done, total, page: i + 1, pages: plan.length, quality: q });
-        if (i === plan.length - 1)
-          scope.postMessage({
-            type: 'size',
-            quality: q,
-            bytes: descriptors[q] === null ? null : buildImagePDF(descriptors[q]!, true),
-          });
-      }
-    } finally {
-      c.width = c.height = 1;
-    }
+async function pdfPage({ tiles, W, redactions }: TileSource, p: PagePlan, quality: Quality): Promise<PDFPage> {
+  const scale = pageScale(p);
+  if (scale < 1 && quality === 'lossless')
+    throw new Error('This page is too large for lossless export. Choose a smaller page or crop.');
+  const c = await raster(tiles, W, p.x, p.y, p.w, p.height, scale, { readback: quality === 'lossless', redactions });
+  try {
+    return { ...p, pixelW: c.width, pixelH: c.height, ...(await encodeImage(c, quality)) };
+  } finally {
+    c.width = c.height = 1;
   }
+}
+const PDF_CACHE_LIMIT = 32 * 1024 * 1024;
+
+async function sizes(source: TileSource, plan: PagePlan[], quality: Quality) {
+  if (quality === 'lossless' && plan.some(page => pageScale(page) < 1)) {
+    scope.postMessage({ type: 'size', quality, bytes: null });
+    scope.postMessage({ type: 'done' });
+    return;
+  }
+  const descriptors: PDFPage<{ byteLength: number }>[] = [];
+  let pages: PDFPage[] | undefined = [];
+  let retainedBytes = 0;
+  for (let i = 0; i < plan.length; i++) {
+    const { rgb, jpeg, ...geometry } = await pdfPage(source, plan[i], quality);
+    const lengths = { byteLength: (rgb ?? jpeg).byteLength };
+    descriptors.push({ ...geometry, ...(rgb ? { rgb: lengths } : { jpeg: lengths }) });
+    retainedBytes += lengths.byteLength;
+    if (retainedBytes > PDF_CACHE_LIMIT) pages = undefined;
+    pages?.push({ ...geometry, ...(rgb ? { rgb } : { jpeg }) });
+    scope.postMessage({ type: 'progress', done: i + 1, total: plan.length, page: i + 1, pages: plan.length, quality });
+  }
+  const bytes = buildImagePDF(descriptors, true);
+  const file = pages && bytes <= PDF_CACHE_LIMIT ? buildImagePDF(pages) : undefined;
+  scope.postMessage({ type: 'size', quality, bytes, file });
   scope.postMessage({ type: 'done' });
 }
-async function exportPDF({ tiles, W, redactions }: TileSource, plan: PagePlan[], quality: Quality) {
+async function exportPDF(source: TileSource, plan: PagePlan[], quality: Quality) {
+  if (quality === 'lossless' && plan.some(page => pageScale(page) < 1))
+    throw new Error('This page is too large for lossless export. Choose a smaller page or crop.');
   const pages: PDFPage[] = [];
   for (let i = 0; i < plan.length; i++) {
-    const p = plan[i],
-      scale = pageScale(p);
-    if (scale < 1 && quality === 'lossless')
-      throw new Error('This page is too large for lossless export. Choose a smaller page or crop.');
     scope.postMessage({ type: 'exportProgress', page: i + 1, pages: plan.length });
-    const c = await raster(tiles, W, p.x, p.y, p.w, p.height, scale, { readback: quality === 'lossless', redactions });
-    try {
-      pages.push({ ...p, pixelW: c.width, pixelH: c.height, ...(await encodeImage(c, quality)) });
-    } finally {
-      c.width = c.height = 1;
-    }
+    pages.push(await pdfPage(source, plan[i], quality));
   }
   scope.postMessage({ type: 'file', blob: buildImagePDF(pages) });
 }
@@ -97,7 +85,7 @@ scope.onmessage = async ({ data: request }) => {
     const { type, tiles, W } = request;
     switch (type) {
       case 'sizes':
-        await sizes(request, request.plan, request.preferred);
+        await sizes(request, request.plan, request.quality);
         break;
       case 'pdf':
         await exportPDF(request, request.plan, request.quality);

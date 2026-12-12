@@ -23,12 +23,15 @@ const qualityInput = (quality: Quality) =>
   document.querySelector<HTMLInputElement>(`input[name="quality"][value="${quality}"]`)!;
 const showProgress = (active: boolean, value: number | null = null) => setProgress($('sizeProgress'), active, value);
 const showStatus = (message: string) => setStatusText($('sizeStatus'), message);
+const fileKey = (plan: PagePlan[], redactions: Rect[], quality: Quality) => JSON.stringify([plan, redactions, quality]);
 
 /** Owns the debounced, cancelable PDF size estimation lifecycle. */
 export function createSizeController(context: SizeContext) {
   let timer: ReturnType<typeof setTimeout> | undefined,
     worker: ExportWorker | undefined,
     key = '',
+    activeQuality: Quality | undefined,
+    cached: { capture: unknown; key: string; file: Blob } | undefined,
     results: Partial<Record<Quality, number | null>> = {},
     pending = false;
   const selectedQuality = () =>
@@ -45,7 +48,7 @@ export function createSizeController(context: SizeContext) {
           ? 'Unavailable'
           : detecting
             ? state?.sizeMessage || 'Finding pages…'
-            : pending
+            : pending && activeQuality === selectedQuality()
               ? 'Calculating…'
               : state?.blocked
                 ? 'Page selection needed'
@@ -71,10 +74,12 @@ export function createSizeController(context: SizeContext) {
     timer = undefined;
     worker?.terminate();
     worker = undefined;
+    activeQuality = undefined;
   }
 
   function reset(calculating: boolean, message: string) {
     results = {};
+    cached = undefined;
     pending = calculating;
     for (const quality of QUALITY_VALUES) {
       setStatusText(sizeLabel(quality), calculating ? '…' : '—');
@@ -95,13 +100,23 @@ export function createSizeController(context: SizeContext) {
 
   function schedule(force = false) {
     const area = context.getArea();
-    if (!context.getCapture() || !area) return;
+    const capture = context.getCapture();
+    if (!capture || !area || context.isBusy()) return;
     const layout = context.getLayout();
     const state = isRegionLayout(layout) ? context.getDocumentState?.() : null;
-    const nextKey = JSON.stringify([area, layout, isRegionLayout(layout) ? context.getPages() : null, state?.kind]);
-    if (!force && nextKey === key) return;
-    key = nextKey;
-    cancel();
+    const source = context.getTiles();
+    const nextKey = JSON.stringify([
+      area,
+      layout,
+      isRegionLayout(layout) ? context.getPages() : null,
+      state?.kind,
+      source.redactions,
+    ]);
+    if (nextKey !== key) {
+      cancel();
+      key = nextKey;
+      reset(false, '');
+    }
     if (isRegionLayout(layout) && (context.getDocumentState?.().blocked || !context.getPlan(area, layout).length)) {
       const detecting = state?.kind === 'detecting';
       reset(false, state?.sizeMessage || 'Choose page boundaries to calculate sizes.');
@@ -111,7 +126,21 @@ export function createSizeController(context: SizeContext) {
       }
       return;
     }
-    reset(true, 'Calculating file sizes…');
+    const quality = selectedQuality();
+    if (!force && activeQuality === quality) return;
+    cancel();
+    if (results[quality] !== undefined) {
+      pending = false;
+      showProgress(false);
+      showStatus('Sizes ready.');
+      updateSelected();
+      return;
+    }
+    activeQuality = quality;
+    pending = true;
+    showProgress(true);
+    showStatus('Calculating file size…');
+    updateSelected();
     const snapshot = { ...area };
     timer = setTimeout(() => {
       try {
@@ -137,6 +166,8 @@ export function createSizeController(context: SizeContext) {
               break;
             case 'size':
               results[message.quality] = message.bytes;
+              if (message.file)
+                cached = { capture, key: fileKey(plan, source.redactions ?? [], quality), file: message.file };
               setStatusText(
                 sizeLabel(message.quality),
                 message.bytes === null ? 'Unavailable' : formatSize(message.bytes),
@@ -152,7 +183,7 @@ export function createSizeController(context: SizeContext) {
               break;
           }
         };
-        current.postMessage({ type: 'sizes', ...context.getTiles(), plan, preferred: selectedQuality() });
+        current.postMessage({ type: 'sizes', ...source, plan, quality });
       } catch (error) {
         cancel();
         pending = false;
@@ -169,6 +200,10 @@ export function createSizeController(context: SizeContext) {
     },
     selectedQuality,
     validPlan,
+    cachedPDF(plan: PagePlan[], redactions: Rect[], quality: Quality) {
+      if (cached && cached.capture === context.getCapture() && cached.key === fileKey(plan, redactions, quality))
+        return cached.file;
+    },
     updateSelected,
     schedule,
     cancel,

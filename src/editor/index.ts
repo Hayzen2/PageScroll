@@ -7,7 +7,7 @@ import type {
   RedactionChange,
   Tile,
 } from '../types/capture.js';
-import type { ExportWorker, Layout, PagePlan, RegionLayout } from '../types/export.js';
+import type { ExportProgress, ExportWorker, Layout, PagePlan, RegionLayout } from '../types/export.js';
 import { documentPageState } from '../shared/document-pages.js';
 import { captureWarning } from '../shared/capture-warning.js';
 import { createSizeController } from './size-controller.js';
@@ -708,6 +708,7 @@ function cancelSizes() {
 }
 $('qualityOptions').addEventListener('change', () => {
   updateSelected();
+  scheduleSizes();
   saveEdits();
 });
 // Characters that are invalid in file names, including control characters (matched on purpose).
@@ -744,13 +745,18 @@ async function renderExport(id: string, type: 'png' | 'pdf', area: Rect, signal:
   const label = type.toUpperCase();
   status(`Preparing ${label}…`);
   const source = { tiles, W, redactions: masks };
-  const file = await requestFile(
-    type === 'pdf'
-      ? { ...source, type, plan: validPlan(area, $('layout').value as Layout), quality: selectedQuality() }
-      : { ...source, type, area },
-    m => status(`Preparing ${label} ${type === 'pdf' ? 'page' : 'part'} ${m.page} of ${m.pages}…`),
-    signal,
-  );
+  const progress = (m: ExportProgress) =>
+    status(`Preparing ${label} ${type === 'pdf' ? 'page' : 'part'} ${m.page} of ${m.pages}…`);
+  let file: Blob;
+  if (type === 'pdf') {
+    const plan = validPlan(area, $('layout').value as Layout);
+    const quality = selectedQuality();
+    file =
+      sizeController.cachedPDF(plan, masks, quality) ??
+      (await requestFile({ ...source, type, plan, quality }, progress, signal));
+  } else {
+    file = await requestFile({ ...source, type, area }, progress, signal);
+  }
   const latest = await loadSavedRedactions(id);
   signal.throwIfAborted();
   if (!sameRedactions(masks, latest)) {
@@ -807,7 +813,7 @@ async function exportFile(action: 'png' | 'pdf' | 'copyPng') {
     enable();
     if (restoreFocus) $(action).focus();
     if (resumeEdges && isRegionLayout($('layout').value)) findPages();
-    else if (recalculate) scheduleSizes(true);
+    else scheduleSizes(recalculate);
   }
 }
 $('png').onclick = () => exportFile('png');

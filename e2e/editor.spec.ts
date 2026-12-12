@@ -135,8 +135,17 @@ test.describe('loaded capture', () => {
   });
 
   test('downloads a PDF with the chosen quality and a PNG', async ({ page }) => {
+    await page.evaluate(() => {
+      window.Worker = class extends Worker {
+        override postMessage(message: { type: string }) {
+          if (message.type === 'pdf') throw new Error('Started an extra PDF export worker.');
+          super.postMessage(message);
+        }
+      };
+    });
     await page.getByRole('combobox', { name: 'PDF pages' }).selectOption('a4');
     await expect(page.locator('#sizeStatus')).toHaveText('Sizes ready.', { timeout: 20_000 });
+    await expect(page.locator('[data-size="0.82"]')).toHaveText('—');
     await page.getByRole('radio', { name: /Balanced/ }).check();
     await expect(page.locator('#selectedSize')).toHaveText(/KB|MB/);
     const pdf = page.waitForEvent('download');
@@ -152,7 +161,7 @@ test.describe('loaded capture', () => {
     await page.evaluate(() => {
       window.Worker = class extends Worker {
         override postMessage(message: { type: string }) {
-          if (message.type !== 'pdf') super.postMessage(message);
+          if (message.type !== 'pdf' && message.type !== 'sizes') super.postMessage(message);
         }
       };
     });
