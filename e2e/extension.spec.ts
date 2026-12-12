@@ -2,6 +2,7 @@ import { test as base, expect, chromium, type BrowserContext } from '@playwright
 import path from 'node:path';
 import { cp, readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
+import type * as Storage from '../src/shared/storage.js';
 
 /**
  * Smoke test against the real unpacked build in dist/, with the real service
@@ -15,6 +16,7 @@ const test = base.extend<{ context: BrowserContext; extensionId: string }>({
   context: async ({}, use) => {
     const context = await chromium.launchPersistentContext('', {
       channel: 'chromium',
+      headless: true,
       args: [`--disable-extensions-except=${dist}`, `--load-extension=${dist}`],
     });
     await use(context);
@@ -44,6 +46,88 @@ test('the installed extension serves every view with its styles and background w
 
   await page.goto(`chrome-extension://${extensionId}/editor.html?id=missing`);
   await expect(page.getByRole('heading', { name: 'This capture couldn’t be opened' })).toBeVisible();
+});
+
+test('pastes a cropped and redacted PNG copied by the installed extension', async ({
+  context,
+  extensionId,
+  baseURL,
+}) => {
+  const origin = `chrome-extension://${extensionId}`;
+  const editor = await context.newPage();
+  await editor.goto(origin + '/library.html');
+  await editor.evaluate(async () => {
+    const storage = (await import(chrome.runtime.getURL('shared/storage.js'))) as typeof Storage;
+    const canvas = new OffscreenCanvas(200, 160);
+    const drawing = canvas.getContext('2d')!;
+    drawing.fillStyle = '#ff0000';
+    drawing.fillRect(0, 0, 200, 160);
+    drawing.fillStyle = '#008000';
+    drawing.fillRect(80, 50, 100, 80);
+    await storage.saveCapture({
+      id: 'clipboard-fixture',
+      title: 'Clipboard fixture',
+      url: 'https://example.com/',
+      created: 1,
+      width: 200,
+      height: 160,
+      frames: [
+        {
+          blob: await canvas.convertToBlob(),
+          left: 0,
+          top: 0,
+          y: 0,
+          w: 200,
+          h: 160,
+          innerW: 200,
+          innerH: 160,
+          total: 160,
+          totalW: 200,
+          kind: 'Visible area',
+        },
+      ],
+      edits: {
+        crop: { x: 80, y: 50, w: 100, h: 80 },
+        layout: 'a4',
+        quality: 'lossless',
+        regions: { document: { rects: [], source: '' }, content: { rects: [], source: '' } },
+        redactions: [{ id: 'mask', x: 100, y: 70, w: 25, h: 25 }],
+      },
+    });
+  });
+  await editor.goto(origin + '/editor.html?id=clipboard-fixture');
+  await editor.getByRole('button', { name: 'Copy PNG' }).click();
+  await expect(editor.locator('#status')).toHaveText('PNG copied to clipboard.');
+
+  const receiver = await context.newPage();
+  const receiverURL = new URL('clipboard-fixture.html', baseURL).href;
+  await receiver.route(receiverURL, route =>
+    route.fulfill({
+      contentType: 'text/html',
+      body: '<!doctype html><div contenteditable aria-label="Paste target"></div>',
+    }),
+  );
+  await receiver.goto(receiverURL);
+  await receiver.evaluate(() => {
+    document.addEventListener('paste', async event => {
+      event.preventDefault();
+      const png = Array.from(event.clipboardData?.files ?? []).find(file => file.type === 'image/png');
+      if (!png) return;
+      const bitmap = await createImageBitmap(png);
+      try {
+        const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+        const drawing = canvas.getContext('2d')!;
+        drawing.drawImage(bitmap, 0, 0);
+        const redacted = drawing.getImageData(25, 25, 1, 1).data;
+        const visible = drawing.getImageData(60, 25, 1, 1).data;
+        document.body.dataset.pasted = [bitmap.width, bitmap.height, ...redacted, ...visible].join(',');
+      } finally {
+        bitmap.close();
+      }
+    });
+  });
+  await receiver.getByLabel('Paste target').press('ControlOrMeta+v');
+  await expect(receiver.locator('body')).toHaveAttribute('data-pasted', '100,80,0,0,0,255,0,128,0,255');
 });
 
 test('recovers and exports a real capture after restarting Chromium', async ({ baseURL }, info) => {
