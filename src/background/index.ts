@@ -197,6 +197,7 @@ async function capture(
     }
     const measure = visible ? 'viewport' : 'measure';
     started = !visible;
+    let settledViewportRevision = viewportRevision;
     let m = await run(visible ? 'viewport' : 'init');
     // Keep the page's watchdog fed while a background tab slows a step down.
     let failedPings = 0;
@@ -244,9 +245,11 @@ async function capture(
       while (frames.length < CAPTURE_FRAME_LIMIT) {
         if (job.stopRequested) break;
         if (m.y > covered + 1) throw new Error('The viewer skipped part of the page. Retry.');
-        // The debugger session is tied to tab.id. Selecting another tab cannot
-        // change the screenshot source. Let the renderer settle between frames.
-        await sleep(150);
+        const frameRevision = viewportRevision;
+        // Init and scroll already give web pages time to render. Keep an extra
+        // wait for other capture modes and when Chrome may be resizing the viewport.
+        if (m.kind !== 'Web page' || resizeRetries || frameRevision !== settledViewportRevision) await sleep(150);
+        settledViewportRevision = frameRevision;
         const before = await run(measure);
         if (checkFrame(m, before)) {
           m = before;

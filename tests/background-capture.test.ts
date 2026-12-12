@@ -56,6 +56,14 @@ for (const scenario of scenarios)
       scenario === 'cancel-stalled-screenshot' ||
       scenario === 'timeout-stalled-screenshot' ||
       scenario === 'navigate-stalled-screenshot';
+    const framesBeforeShortWait: number[] = [];
+    if (scenario === 'normal') {
+      const schedule = globalThis.setTimeout;
+      t.mock.method(globalThis, 'setTimeout', (callback: () => void, ms: number) => {
+        if (ms >= 100 && ms <= 200) framesBeforeShortWait.push(screenshots.length);
+        return schedule(callback, ms);
+      });
+    }
     if (scenario === 'timeout-stalled-screenshot') {
       const schedule = globalThis.setTimeout;
       t.mock.method(globalThis, 'setTimeout', (callback: () => void, ms: number) =>
@@ -330,6 +338,7 @@ for (const scenario of scenarios)
         assert.equal(badges.at(-1), '✓');
         assert.deepEqual(created, []);
         if (scenario === 'normal') {
+          assert.deepEqual(framesBeforeShortWait, [1], 'only the frame after the tab switch needs a renderer wait');
           assert.equal(checkpointFrames, 1, 'the first frame was committed before the second screenshot');
           assert.equal(checkpoints.size, 0, 'the final record replaced the checkpoint');
         }
