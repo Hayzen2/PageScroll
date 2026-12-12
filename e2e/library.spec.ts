@@ -4,25 +4,36 @@ import { test, expect, seed, sample, cls, expectNoHorizontalOverflow } from './f
 
 const cards = (page: Page) => page.locator('#items > article');
 
-for (const version of [1, 2] as const) {
+for (const version of [1, 2, 4] as const) {
   test(`migrates capture summaries from IndexedDB version ${version}`, async ({ page, open }) => {
     await open('popup.html');
     await seed(page, [sample[0]], version);
     await page.goto('library.html');
     await expect(cards(page)).toHaveCount(1);
     await expect(cards(page).locator('h2')).toHaveText(sample[0].title);
-    await expect(cards(page).locator('img')).toHaveJSProperty('naturalWidth', 800);
+    await expect(cards(page).locator('img')).toHaveJSProperty('naturalWidth', 480);
+    await expect(cards(page).locator('img')).toHaveJSProperty('naturalHeight', 300);
 
     const metadata = await page.evaluate(async () => {
       const storage = (await import(new URL('/shared/storage.js', location.href).href)) as typeof Storage;
       const [summary] = await storage.listCaptures();
       const capture = (await storage.getCapture(summary.id))!;
+      const originalDecode = createImageBitmap;
+      let decodedAgain = false;
+      globalThis.createImageBitmap = () => {
+        decodedAgain = true;
+        throw new Error('The thumbnail should already be stored.');
+      };
+      const thumbnail = await storage.getCaptureThumbnail(summary.id, summary.thumbnailKey!);
+      globalThis.createImageBitmap = originalDecode;
       return {
         screens: summary.screenCount,
         fullScreens: capture.frames.length,
         bytes: summary.bytes,
         fullBytes: capture.frames.reduce((total, frame) => total + frame.blob.size, 0),
-        previewBytes: summary.preview?.size,
+        containsLegacyPreview: 'preview' in summary,
+        decodedAgain,
+        thumbnailBytes: thumbnail?.size,
         firstFrameBytes: capture.frames[0].blob.size,
         recovered: await storage.recoverCaptureCheckpoints(),
       };
@@ -30,7 +41,10 @@ for (const version of [1, 2] as const) {
     expect(metadata.screens).toBe(sample[0].screens);
     expect(metadata.fullScreens).toBe(metadata.screens);
     expect(metadata.bytes).toBe(metadata.fullBytes);
-    expect(metadata.previewBytes).toBe(metadata.firstFrameBytes);
+    expect(metadata.containsLegacyPreview).toBe(false);
+    expect(metadata.decodedAgain).toBe(false);
+    expect(metadata.thumbnailBytes).toBeGreaterThan(0);
+    expect(metadata.thumbnailBytes).toBeLessThan(metadata.firstFrameBytes);
     expect(metadata.recovered).toBe(version === 2 ? 1 : 0);
     await page.reload();
     await expect(cards(page)).toHaveCount(version === 2 ? 2 : 1);
@@ -146,7 +160,9 @@ test.describe('with captures', () => {
   });
 
   test('sorting reorders without reloading thumbnails', async ({ page }) => {
-    const src = await cards(page).first().locator('img').getAttribute('src');
+    const firstImage = cards(page).first().locator('img');
+    await expect(firstImage).toHaveAttribute('src', /^blob:/);
+    const src = await firstImage.getAttribute('src');
     await page.getByRole('combobox', { name: 'Sort captures' }).selectOption('old');
     await expect(cards(page).locator('h2').first()).toHaveText(sample[0].title);
     await page.getByRole('combobox', { name: 'Sort captures' }).selectOption('title');
@@ -227,6 +243,35 @@ test.describe('with captures', () => {
     await page.keyboard.press('Tab');
     await expect(page.getByRole('link', { name: 'Release notes' })).toBeFocused();
   });
+});
+
+test('paginates large libraries and searches across all pages', async ({ page, open }) => {
+  await open('popup.html');
+  await seed(
+    page,
+    Array.from({ length: 27 }, (_, i) => ({
+      id: `capture-${i}`,
+      title: `Capture ${i + 1}`,
+      url: 'https://example.net/',
+      created: i + 1,
+      width: 160,
+      screens: 1,
+    })),
+  );
+  await page.goto('library.html');
+  const pagination = page.getByRole('navigation', { name: 'Capture pages' });
+  await expect(cards(page)).toHaveCount(24);
+  await expect(pagination).toContainText('Page 1 of 2');
+  await expect(pagination.getByRole('button', { name: 'Previous' })).toBeDisabled();
+  await pagination.getByRole('button', { name: 'Next' }).click();
+  await expect(cards(page).locator('h2')).toHaveText(['Capture 3', 'Capture 2', 'Capture 1']);
+  await expect(pagination.getByRole('button', { name: 'Next' })).toBeDisabled();
+  await expect(page.locator('#items')).toBeFocused();
+  await pagination.getByRole('button', { name: 'Previous' }).click();
+  await expect(cards(page)).toHaveCount(24);
+  await page.getByRole('searchbox').fill('Capture 1');
+  await expect(cards(page).locator('h2').last()).toHaveText('Capture 1');
+  await expect(pagination).toBeHidden();
 });
 
 test('delete all spares a capture saved while the dialog was open', async ({ page, open }) => {

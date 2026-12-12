@@ -1,5 +1,12 @@
 import type { CaptureSummary } from '../types/capture.js';
-import { listCaptures, deleteCapture, deleteCaptures, restoreCaptures, snapshotCaptures } from '../shared/storage.js';
+import {
+  listCaptures,
+  getCaptureThumbnail,
+  deleteCapture,
+  deleteCaptures,
+  restoreCaptures,
+  snapshotCaptures,
+} from '../shared/storage.js';
 import { formatSize as size, displayTitle, searchKey } from '../shared/format.js';
 import { deleteWithConfirmation } from '../shared/delete-action.js';
 import { confirmDialog } from '../shared/confirm-dialog.js';
@@ -9,13 +16,34 @@ import { errorMessage } from '../shared/dom.js';
 import { notifyCaptureSaved, subscribeCaptureSaved } from '../shared/capture-events.js';
 import { BACKUP_EXTENSION, decodeLibraryBackup, encodeLibraryBackup } from '../shared/library-backup.js';
 
+const PAGE_SIZE = 24;
 let items: CaptureSummary[] = [],
+  page = 0,
   loaded = false,
   refreshVersion = 0,
   noteTimer: ReturnType<typeof setTimeout> | undefined;
 let backupBusy = false;
-/** Rendered rows are kept by id, so search and sort reorder nodes instead of reloading thumbnails. */
-const cards = new Map<string, { node: HTMLElement; url: string; key: string }>();
+/** Keep cards that stay on the current page so reordering can reuse thumbnails. */
+interface Card {
+  node: HTMLElement;
+  thumbnail?: HTMLAnchorElement;
+  url: string;
+  key: string;
+}
+const cards = new Map<string, Card>();
+const thumbnailRequests = new WeakMap<Element, () => Promise<void>>();
+let thumbnailQueue = Promise.resolve();
+const thumbnails = new IntersectionObserver(
+  entries => {
+    for (const { target, isIntersecting } of entries) {
+      if (!isIntersecting) continue;
+      thumbnails.unobserve(target);
+      const load = thumbnailRequests.get(target);
+      if (load) thumbnailQueue = thumbnailQueue.then(load).catch(() => {});
+    }
+  },
+  { rootMargin: '250px' },
+);
 const date = (n: number) => new Date(n).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string): HTMLElementTagNameMap[K] => {
   const x = document.createElement(tag);
@@ -56,11 +84,12 @@ function note(text = '', sticky = false) {
 function dropCard(id: string) {
   const card = cards.get(id);
   if (!card) return;
+  if (card.thumbnail) thumbnails.unobserve(card.thumbnail);
   if (card.url) URL.revokeObjectURL(card.url);
   card.node.remove();
   cards.delete(id);
 }
-function buildCard(r: CaptureSummary) {
+function buildCard(r: CaptureSummary, key: string) {
   const name = displayTitle(r.title),
     href = 'editor.html?id=' + encodeURIComponent(r.id);
   const node = el('article', 'min-w-0 transition-opacity aria-busy:opacity-50 motion-reduce:transition-none');
@@ -72,16 +101,25 @@ function buildCard(r: CaptureSummary) {
   thumb.href = href;
   thumb.tabIndex = -1;
   thumb.setAttribute('aria-hidden', 'true');
-  let url = '';
-  if (r.preview) {
-    const img = el('img', 'size-full object-cover object-top');
-    img.alt = '';
-    img.loading = 'lazy';
-    img.decoding = 'async';
-    img.width = 320;
-    img.height = 200;
-    img.src = url = URL.createObjectURL(r.preview);
-    thumb.append(img);
+  const card: Card = { node, url: '', key };
+  const thumbnailKey = r.thumbnailKey;
+  if (thumbnailKey) {
+    const image = el('img', 'size-full object-cover object-top');
+    image.alt = '';
+    image.decoding = 'async';
+    image.width = 480;
+    image.height = 300;
+    image.hidden = true;
+    card.thumbnail = thumb;
+    thumb.append(image);
+    thumbnailRequests.set(thumb, async () => {
+      if (cards.get(r.id) !== card) return;
+      const blob = await getCaptureThumbnail(r.id, thumbnailKey);
+      if (!blob || cards.get(r.id) !== card) return;
+      image.src = card.url = URL.createObjectURL(blob);
+      image.hidden = false;
+    });
+    thumbnails.observe(thumb);
   }
   const body = el('div', 'mt-2.5 flex items-start gap-1');
   const text = el('div', 'min-w-0 flex-1');
@@ -137,7 +175,7 @@ function buildCard(r: CaptureSummary) {
     });
   body.append(text, del);
   node.append(thumb, body);
-  return { node, url, key: `${r.created}:${r.bytes}:${r.title}:${r.warning || ''}` };
+  return card;
 }
 function render() {
   const term = searchKey($('search').value.trim());
@@ -149,6 +187,13 @@ function render() {
     title: (a, b) => displayTitle(a.title).localeCompare(displayTitle(b.title)),
   };
   filtered.sort(cmp[$('sort').value]);
+  const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  page = Math.min(page, pageCount - 1);
+  $('pagination').hidden = pageCount === 1;
+  $('pageNumber').textContent = `Page ${page + 1} of ${pageCount}`;
+  $('previousPage').disabled = page === 0;
+  $('nextPage').disabled = page + 1 === pageCount;
+  const visible = filtered.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
   const total = items.reduce((a, b) => a + b.bytes, 0);
   $('summary').textContent = items.length
     ? `${items.length} ${items.length === 1 ? 'capture' : 'captures'}, ${size(total)}`
@@ -156,19 +201,21 @@ function render() {
   $('clear').disabled = !items.length;
   $('backup').disabled = !items.length;
   $('search').disabled = $('sort').disabled = !items.length && !term;
-  const live = new Set(items.map(r => r.id));
+  const live = new Set(visible.map(r => r.id));
   for (const id of [...cards.keys()]) if (!live.has(id)) dropCard(id);
-  const nodes = filtered.map(r => {
+  const nodes = visible.map(r => {
     let card = cards.get(r.id);
-    const key = `${r.created}:${r.bytes}:${r.title}:${r.warning || ''}`;
+    const key = JSON.stringify([r.created, r.bytes, r.screenCount, r.title, r.url, r.warning, r.thumbnailKey]);
     if (card?.key !== key) {
       dropCard(r.id);
-      card = buildCard(r);
+      card = buildCard(r, key);
       cards.set(r.id, card);
     }
     return card.node;
   });
-  $('items').replaceChildren(...nodes);
+  const current = $('items').children;
+  if (current.length !== nodes.length || nodes.some((node, index) => current[index] !== node))
+    $('items').replaceChildren(...nodes);
   $('items').setAttribute('aria-busy', 'false');
   $('items').hidden = !nodes.length;
   $('error').hidden = true;
@@ -203,11 +250,22 @@ async function refresh() {
     $('retry').disabled = false;
   }
 }
-$('search').addEventListener('input', render);
-$('sort').onchange = render;
+function resetPage() {
+  page = 0;
+  render();
+}
+function turnPage(direction: number) {
+  page += direction;
+  render();
+  $('items').focus();
+}
+$('search').addEventListener('input', resetPage);
+$('sort').onchange = resetPage;
+$('previousPage').onclick = () => turnPage(-1);
+$('nextPage').onclick = () => turnPage(1);
 $('clearSearch').onclick = () => {
   $('search').value = '';
-  render();
+  resetPage();
   $('search').focus();
 };
 $('retry').onclick = async () => {

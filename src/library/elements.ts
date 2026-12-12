@@ -6,6 +6,10 @@ interface Elements {
   clear: HTMLButtonElement;
   status: HTMLOutputElement;
   items: HTMLElement;
+  pagination: HTMLElement;
+  pageNumber: HTMLOutputElement;
+  previousPage: HTMLButtonElement;
+  nextPage: HTMLButtonElement;
   empty: HTMLElement;
   emptyTitle: HTMLHeadingElement;
   emptyText: HTMLParagraphElement;

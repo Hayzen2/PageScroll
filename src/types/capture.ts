@@ -50,7 +50,7 @@ export interface CaptureRecord {
 export interface CaptureSummary extends Omit<CaptureRecord, 'frames' | 'docPages' | 'edits'> {
   screenCount: number;
   bytes: number;
-  preview: Blob | null;
+  thumbnailKey: string | null;
 }
 export interface PageMetadata {
   width: number;

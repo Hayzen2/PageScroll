@@ -120,7 +120,7 @@ function install(config: Harness) {
 }
 
 /** Save captures with rendered PNG frames. Legacy fixtures write the original schema directly. */
-export async function seed(page: Page, captures: SeedCapture[], legacyVersion?: 1 | 2) {
+export async function seed(page: Page, captures: SeedCapture[], legacyVersion?: 1 | 2 | 4) {
   await page.evaluate(
     async ({ items, legacyVersion }) => {
       const open = () =>
@@ -128,7 +128,12 @@ export async function seed(page: Page, captures: SeedCapture[], legacyVersion?: 
           const req = window.__pw.realOpen.call(indexedDB, 'pagescroll-local-v1', legacyVersion);
           req.onupgradeneeded = () => {
             req.result.createObjectStore('captures', { keyPath: 'id' });
-            if (legacyVersion === 2) req.result.createObjectStore('capture-checkpoints', { keyPath: 'id' });
+            if (legacyVersion === 2 || legacyVersion === 4)
+              req.result.createObjectStore('capture-checkpoints', { keyPath: 'id' });
+            if (legacyVersion === 4) {
+              req.result.createObjectStore('checkpoint-frames');
+              req.result.createObjectStore('capture-summaries', { keyPath: 'id' });
+            }
           };
           req.onsuccess = () => resolve(req.result);
           req.onerror = () => reject(req.error);
@@ -210,9 +215,20 @@ export async function seed(page: Page, captures: SeedCapture[], legacyVersion?: 
       const db = await open();
       try {
         await new Promise<void>((resolve, reject) => {
-          const stores = legacyVersion === 2 ? ['captures', 'capture-checkpoints'] : ['captures'];
+          const stores = [...db.objectStoreNames];
           const tx = db.transaction(stores, 'readwrite');
-          for (const record of records) tx.objectStore('captures').put(record);
+          for (const record of records) {
+            tx.objectStore('captures').put(record);
+            if (legacyVersion === 4) {
+              const { frames, ...metadata } = record;
+              tx.objectStore('capture-summaries').put({
+                ...metadata,
+                screenCount: frames.length,
+                bytes: frames.reduce((sum, frame) => sum + frame.blob.size, 0),
+                preview: frames[0]?.blob ?? null,
+              });
+            }
+          }
           if (legacyVersion === 2 && records[0])
             tx.objectStore('capture-checkpoints').put({ ...records[0], id: 'legacy-checkpoint' });
           tx.oncomplete = () => resolve();

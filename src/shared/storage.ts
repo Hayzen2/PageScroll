@@ -5,11 +5,23 @@ const CAPTURES = 'captures';
 const CHECKPOINTS = 'capture-checkpoints';
 const CHECKPOINT_FRAMES = 'checkpoint-frames';
 const SUMMARIES = 'capture-summaries';
+const PREVIEWS = 'capture-previews';
 
 type CheckpointMetadata = Omit<CaptureRecord, 'frames'>;
+type StoredPreview = { blob: Blob; key: string; ready?: true };
 const checkpointFrameKeys = (id: string) => IDBKeyRange.bound([id, 0], [id, Number.MAX_SAFE_INTEGER]);
 
-function summarizeCapture(record: CaptureRecord): CaptureSummary {
+function savePreview(store: IDBObjectStore, id: string, blob?: Blob | null): string | null {
+  if (!blob) {
+    store.delete(id);
+    return null;
+  }
+  const key = crypto.randomUUID();
+  store.put({ blob, key } satisfies StoredPreview, id);
+  return key;
+}
+
+function summarizeCapture(record: CaptureRecord, previews: IDBObjectStore): CaptureSummary {
   const frames = record.frames || [];
   return {
     id: record.id,
@@ -22,18 +34,31 @@ function summarizeCapture(record: CaptureRecord): CaptureSummary {
     warning: record.warning,
     screenCount: frames.length,
     bytes: frames.reduce((total, frame) => total + (frame.blob?.size || 0), 0),
-    preview: frames[0]?.blob || null,
+    thumbnailKey: savePreview(previews, record.id, frames[0]?.blob),
   };
 }
 
 function openDB(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB_NAME, 4);
+    const req = indexedDB.open(DB_NAME, 5);
     req.onupgradeneeded = () => {
       const db = req.result;
       if (!db.objectStoreNames.contains(CHECKPOINTS)) db.createObjectStore(CHECKPOINTS, { keyPath: 'id' });
-      db.createObjectStore(CHECKPOINT_FRAMES);
-      if (db.objectStoreNames.contains(SUMMARIES)) return;
+      if (!db.objectStoreNames.contains(CHECKPOINT_FRAMES)) db.createObjectStore(CHECKPOINT_FRAMES);
+      const previews = db.createObjectStore(PREVIEWS);
+      if (db.objectStoreNames.contains(SUMMARIES)) {
+        const summaries = req.transaction!.objectStore(SUMMARIES).openCursor();
+        summaries.onsuccess = () => {
+          const cursor = summaries.result;
+          if (!cursor) return;
+          const { preview, ...summary } = cursor.value as Omit<CaptureSummary, 'thumbnailKey'> & {
+            preview: Blob | null;
+          };
+          cursor.update({ ...summary, thumbnailKey: savePreview(previews, summary.id, preview) });
+          cursor.continue();
+        };
+        return;
+      }
       const summaries = db.createObjectStore(SUMMARIES, { keyPath: 'id' });
       if (!db.objectStoreNames.contains(CAPTURES)) {
         db.createObjectStore(CAPTURES, { keyPath: 'id' });
@@ -44,7 +69,7 @@ function openDB(): Promise<IDBDatabase> {
       captures.onsuccess = () => {
         const cursor = captures.result;
         if (!cursor) return;
-        summaries.add(summarizeCapture(cursor.value as CaptureRecord));
+        summaries.add(summarizeCapture(cursor.value as CaptureRecord, previews));
         cursor.continue();
       };
     };
@@ -87,10 +112,10 @@ export const saveCapture = (record: CaptureRecord) =>
     (store, tx) => {
       tx.objectStore(CHECKPOINTS).delete(record.id);
       tx.objectStore(CHECKPOINT_FRAMES).delete(checkpointFrameKeys(record.id));
-      tx.objectStore(SUMMARIES).put(summarizeCapture(record));
+      tx.objectStore(SUMMARIES).put(summarizeCapture(record, tx.objectStore(PREVIEWS)));
       return store.put(record);
     },
-    [CAPTURES, CHECKPOINTS, CHECKPOINT_FRAMES, SUMMARIES],
+    [CAPTURES, CHECKPOINTS, CHECKPOINT_FRAMES, SUMMARIES, PREVIEWS],
   );
 export const saveCaptureCheckpoint = ({ frames, ...metadata }: CaptureRecord, start: number) =>
   dbRequest(
@@ -113,6 +138,7 @@ export async function recoverCaptureCheckpoints() {
       const captures = tx.objectStore(CAPTURES);
       const summaries = tx.objectStore(SUMMARIES);
       const pending = tx.objectStore(CHECKPOINT_FRAMES);
+      const previews = tx.objectStore(PREVIEWS);
       request.onsuccess = () => {
         const cursor = request.result;
         if (!cursor) return;
@@ -125,7 +151,7 @@ export async function recoverCaptureCheckpoints() {
             warning: 'Recovered a partial capture after an interruption.',
           };
           captures.put(record);
-          summaries.put(summarizeCapture(record));
+          summaries.put(summarizeCapture(record, previews));
           pending.delete(keys);
           cursor.delete();
           cursor.continue();
@@ -140,7 +166,7 @@ export async function recoverCaptureCheckpoints() {
       };
       return request;
     },
-    [CHECKPOINTS, CHECKPOINT_FRAMES, CAPTURES, SUMMARIES],
+    [CHECKPOINTS, CHECKPOINT_FRAMES, CAPTURES, SUMMARIES, PREVIEWS],
   );
   return count;
 }
@@ -178,6 +204,7 @@ export async function restoreCaptures(records: readonly CaptureRecord[]): Promis
     (store, tx) => {
       const savedKeys = store.getAllKeys();
       const summaries = tx.objectStore(SUMMARIES);
+      const previews = tx.objectStore(PREVIEWS);
       // Requests in this transaction finish in order, so savedKeys is ready in this handler.
       const checkpointKeys = tx.objectStore(CHECKPOINTS).getAllKeys();
       checkpointKeys.onsuccess = () => {
@@ -192,18 +219,53 @@ export async function restoreCaptures(records: readonly CaptureRecord[]): Promis
           }
           const restored = { ...record, id };
           store.add(restored);
-          summaries.add(summarizeCapture(restored));
+          summaries.add(summarizeCapture(restored, previews));
           used.add(id);
         }
       };
       return checkpointKeys;
     },
-    [CAPTURES, CHECKPOINTS, SUMMARIES],
+    [CAPTURES, CHECKPOINTS, SUMMARIES, PREVIEWS],
   );
   return renamed;
 }
 
 export const listCaptures = () => dbRequest<CaptureSummary[]>('readonly', store => store.getAll(), [SUMMARIES]);
+
+export async function getCaptureThumbnail(id: string, key: string): Promise<Blob | undefined> {
+  const preview = await dbRequest<StoredPreview | undefined>('readonly', store => store.get(id), [PREVIEWS]);
+  if (preview?.key !== key) return;
+  if (preview.ready) return preview.blob;
+  const bitmap = await createImageBitmap(preview.blob);
+  let blob: Blob;
+  try {
+    const w = Math.min(bitmap.width, bitmap.height * 1.6);
+    const h = w / 1.6;
+    const scale = Math.min(1, 480 / w);
+    const canvas = new OffscreenCanvas(Math.max(1, Math.round(w * scale)), Math.max(1, Math.round(h * scale)));
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Thumbnail canvas context unavailable.');
+    ctx.drawImage(bitmap, (bitmap.width - w) / 2, 0, w, h, 0, 0, canvas.width, canvas.height);
+    blob = await canvas.convertToBlob({ type: 'image/webp', quality: 0.82 });
+  } finally {
+    bitmap.close();
+  }
+  await dbRequest<StoredPreview | undefined>(
+    'readwrite',
+    store => {
+      const current = store.get(id) as IDBRequest<StoredPreview | undefined>;
+      current.onsuccess = () => {
+        // A deleted or replaced capture may have changed while the image was decoding.
+        if (current.result?.key === key && !current.result.ready)
+          store.put({ blob, key, ready: true } satisfies StoredPreview, id);
+      };
+      return current;
+    },
+    [PREVIEWS],
+  ).catch(() => {}); // A thumbnail can still be shown if saving it fails.
+  return blob;
+}
+
 /** Delete exactly these captures in one transaction. Callers pass the ids the
  * person confirmed, so a capture saved while a dialog was open is never removed. */
 export async function deleteCaptures(ids: readonly string[]): Promise<void> {
@@ -211,15 +273,17 @@ export async function deleteCaptures(ids: readonly string[]): Promise<void> {
   const db = await openDB();
   try {
     await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction([CAPTURES, SUMMARIES], 'readwrite');
+      const tx = db.transaction([CAPTURES, SUMMARIES, PREVIEWS], 'readwrite');
       const captures = tx.objectStore(CAPTURES);
       const summaries = tx.objectStore(SUMMARIES);
+      const previews = tx.objectStore(PREVIEWS);
       tx.oncomplete = () => resolve();
       tx.onabort = () => reject(tx.error || new Error('Storage failed'));
       try {
         for (const id of ids) {
           captures.delete(id);
           summaries.delete(id);
+          previews.delete(id);
         }
       } catch (error) {
         reject(error);
