@@ -96,7 +96,7 @@ for (const scenario of scenarios)
                   objectStore: (store: string) => ({
                     put(record: CaptureRecord) {
                       if (store === 'capture-checkpoints') checkpoints.set(record.id, structuredClone(record));
-                      else saved = record;
+                      else if (store === 'captures') saved = record;
                       turn(() => tx.oncomplete());
                       return { result: record.id };
                     },

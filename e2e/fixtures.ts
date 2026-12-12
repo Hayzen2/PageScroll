@@ -1,5 +1,7 @@
 import path from 'node:path';
 import { test as base, expect, type Page } from '@playwright/test';
+import type * as Storage from '../src/shared/storage.js';
+import type { CaptureRecord } from '../src/types/capture.js';
 
 /**
  * The extension pages run as ordinary pages served from dist/. A small chrome.*
@@ -53,6 +55,9 @@ function install(config: Harness) {
       onupgradeneeded: null as null | (() => void),
       result: undefined as unknown,
       error: null as unknown,
+      get transaction() {
+        return real.transaction;
+      },
     };
     real.onupgradeneeded = () => {
       fake.result = real.result;
@@ -114,87 +119,111 @@ function install(config: Harness) {
   };
 }
 
-/** Write captures straight into the extension's IndexedDB with rendered PNG frames. */
-export async function seed(page: Page, captures: SeedCapture[]) {
-  await page.evaluate(async items => {
-    const open = () =>
-      new Promise<IDBDatabase>((resolve, reject) => {
-        const req = window.__pw.realOpen.call(indexedDB, 'pagescroll-local-v1');
-        req.onupgradeneeded = () => req.result.createObjectStore('captures', { keyPath: 'id' });
-        req.onsuccess = () => resolve(req.result);
-        req.onerror = () => reject(req.error);
-      });
-    const frame = async (
-      index: number,
-      total: number,
-      width: number,
-      height: number,
-      title: string,
-      paged: boolean,
-    ) => {
-      const canvas = new OffscreenCanvas(width, height),
-        ctx = canvas.getContext('2d')!;
-      ctx.fillStyle = paged ? '#e8eaed' : '#ffffff';
-      ctx.fillRect(0, 0, width, height);
-      if (paged) {
-        ctx.fillStyle = '#fff';
-        ctx.fillRect(80, 20, width - 160, height - 40);
-      }
-      const hue = (index * 47) % 360;
-      ctx.fillStyle = `hsl(${hue} 55% 45%)`;
-      ctx.fillRect(paged ? 120 : 40, 60, width - (paged ? 240 : 80), 120);
-      ctx.fillStyle = '#222';
-      ctx.font = '28px sans-serif';
-      ctx.fillText(`${title} — screen ${index + 1} of ${total}`, paged ? 120 : 40, 230);
-      ctx.fillStyle = '#999';
-      for (let y = 270; y < height - 40; y += 28)
-        ctx.fillRect(paged ? 120 : 40, y, (width - (paged ? 240 : 80)) * (0.6 + 0.4 * Math.sin(y)), 10);
-      return canvas.convertToBlob({ type: 'image/png' });
-    };
-    const db = await open();
-    const records: unknown[] = [];
-    for (const c of items) {
-      const screens = c.screens ?? 3,
-        w = c.width ?? 800,
-        h = 600;
-      const frames = [];
-      for (let i = 0; i < screens; i++)
-        frames.push({
-          left: 0,
-          top: 0,
-          w,
-          h,
-          y: i * h,
-          innerW: w,
-          innerH: h,
-          total: screens * h,
-          totalW: w,
-          kind: 'Web page',
-          blob: await frame(i, screens, w, h, c.title, !!c.docPages),
+/** Save captures with rendered PNG frames. Legacy fixtures write the original schema directly. */
+export async function seed(page: Page, captures: SeedCapture[], legacyVersion?: 1 | 2) {
+  await page.evaluate(
+    async ({ items, legacyVersion }) => {
+      const open = () =>
+        new Promise<IDBDatabase>((resolve, reject) => {
+          const req = window.__pw.realOpen.call(indexedDB, 'pagescroll-local-v1', legacyVersion);
+          req.onupgradeneeded = () => {
+            req.result.createObjectStore('captures', { keyPath: 'id' });
+            if (legacyVersion === 2) req.result.createObjectStore('capture-checkpoints', { keyPath: 'id' });
+          };
+          req.onsuccess = () => resolve(req.result);
+          req.onerror = () => reject(req.error);
         });
-      records.push({
-        id: c.id,
-        created: c.created,
-        title: c.title,
-        url: c.url,
-        width: w,
-        height: screens * h,
-        frames,
-        warning: c.warning,
-        kind: c.docPages ? 'Google Docs' : 'Web page',
-        docPages: c.docPages
-          ? Array.from({ length: screens }, (_, i) => ({ x: 80, y: i * h + 20, w: w - 160, h: h - 40 }))
-          : undefined,
-      });
-    }
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction('captures', 'readwrite');
-      for (const r of records) tx.objectStore('captures').put(r);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
-    });
-    db.close();
-  }, captures);
+      const frame = async (
+        index: number,
+        total: number,
+        width: number,
+        height: number,
+        title: string,
+        paged: boolean,
+      ) => {
+        const canvas = new OffscreenCanvas(width, height),
+          ctx = canvas.getContext('2d')!;
+        ctx.fillStyle = paged ? '#e8eaed' : '#ffffff';
+        ctx.fillRect(0, 0, width, height);
+        if (paged) {
+          ctx.fillStyle = '#fff';
+          ctx.fillRect(80, 20, width - 160, height - 40);
+        }
+        const hue = (index * 47) % 360;
+        ctx.fillStyle = `hsl(${hue} 55% 45%)`;
+        ctx.fillRect(paged ? 120 : 40, 60, width - (paged ? 240 : 80), 120);
+        ctx.fillStyle = '#222';
+        ctx.font = '28px sans-serif';
+        ctx.fillText(`${title} — screen ${index + 1} of ${total}`, paged ? 120 : 40, 230);
+        ctx.fillStyle = '#999';
+        for (let y = 270; y < height - 40; y += 28)
+          ctx.fillRect(paged ? 120 : 40, y, (width - (paged ? 240 : 80)) * (0.6 + 0.4 * Math.sin(y)), 10);
+        return canvas.convertToBlob({ type: 'image/png' });
+      };
+      const records: CaptureRecord[] = [];
+      for (const c of items) {
+        const screens = c.screens ?? 3,
+          w = c.width ?? 800,
+          h = 600;
+        const frames = [];
+        for (let i = 0; i < screens; i++)
+          frames.push({
+            left: 0,
+            top: 0,
+            w,
+            h,
+            y: i * h,
+            innerW: w,
+            innerH: h,
+            total: screens * h,
+            totalW: w,
+            kind: 'Web page',
+            blob: await frame(i, screens, w, h, c.title, !!c.docPages),
+          });
+        records.push({
+          id: c.id,
+          created: c.created,
+          title: c.title,
+          url: c.url,
+          width: w,
+          height: screens * h,
+          frames,
+          warning: c.warning,
+          kind: c.docPages ? 'Google Docs' : 'Web page',
+          docPages: c.docPages
+            ? Array.from({ length: screens }, (_, i) => ({ x: 80, y: i * h + 20, w: w - 160, h: h - 40 }))
+            : undefined,
+        });
+      }
+      if (!legacyVersion) {
+        const storage = (await import(new URL('/shared/storage.js', location.href).href)) as typeof Storage;
+        // The simulated delay applies to the page under test, not fixture setup.
+        const delay = window.__pw.dbDelay;
+        window.__pw.dbDelay = 0;
+        try {
+          await Promise.all(records.map(record => storage.saveCapture(record)));
+        } finally {
+          window.__pw.dbDelay = delay;
+        }
+        return;
+      }
+      const db = await open();
+      try {
+        await new Promise<void>((resolve, reject) => {
+          const stores = legacyVersion === 2 ? ['captures', 'capture-checkpoints'] : ['captures'];
+          const tx = db.transaction(stores, 'readwrite');
+          for (const record of records) tx.objectStore('captures').put(record);
+          if (legacyVersion === 2 && records[0])
+            tx.objectStore('capture-checkpoints').put({ ...records[0], id: 'legacy-checkpoint' });
+          tx.oncomplete = () => resolve();
+          tx.onabort = () => reject(tx.error);
+        });
+      } finally {
+        db.close();
+      }
+    },
+    { items: captures, legacyVersion },
+  );
 }
 
 export const sample: SeedCapture[] = [

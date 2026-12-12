@@ -4,6 +4,39 @@ import { test, expect, seed, sample, cls, expectNoHorizontalOverflow } from './f
 
 const cards = (page: Page) => page.locator('#items > article');
 
+for (const version of [1, 2] as const) {
+  test(`migrates capture summaries from IndexedDB version ${version}`, async ({ page, open }) => {
+    await open('popup.html');
+    await seed(page, [sample[0]], version);
+    await page.goto('library.html');
+    await expect(cards(page)).toHaveCount(1);
+    await expect(cards(page).locator('h2')).toHaveText(sample[0].title);
+    await expect(cards(page).locator('img')).toHaveJSProperty('naturalWidth', 800);
+
+    const metadata = await page.evaluate(async () => {
+      const storage = (await import(new URL('/shared/storage.js', location.href).href)) as typeof Storage;
+      const [summary] = await storage.listCaptures();
+      const capture = (await storage.getCapture(summary.id))!;
+      return {
+        screens: summary.screenCount,
+        fullScreens: capture.frames.length,
+        bytes: summary.bytes,
+        fullBytes: capture.frames.reduce((total, frame) => total + frame.blob.size, 0),
+        previewBytes: summary.preview?.size,
+        firstFrameBytes: capture.frames[0].blob.size,
+        recovered: await storage.recoverCaptureCheckpoints(),
+      };
+    });
+    expect(metadata.screens).toBe(sample[0].screens);
+    expect(metadata.fullScreens).toBe(metadata.screens);
+    expect(metadata.bytes).toBe(metadata.fullBytes);
+    expect(metadata.previewBytes).toBe(metadata.firstFrameBytes);
+    expect(metadata.recovered).toBe(version === 2 ? 1 : 0);
+    await page.reload();
+    await expect(cards(page)).toHaveCount(version === 2 ? 2 : 1);
+  });
+}
+
 test('recovers a checkpoint once and keeps the existing library', async ({ page, open }) => {
   await open('popup.html');
   await seed(page, [sample[0]]);
@@ -146,11 +179,16 @@ test.describe('with captures', () => {
     await expect(page.getByRole('status').first()).toHaveText('All captures deleted.');
   });
 
-  test('a capture saved elsewhere appears without a reload, keeping existing content', async ({ page }) => {
+  test('refreshes from summaries only when a capture is saved elsewhere', async ({ page }) => {
     await seed(page, [
       { id: 'd', title: 'Freshly saved', url: 'https://example.net/', created: Date.UTC(2026, 11, 8), screens: 1 },
     ]);
     await page.evaluate(() => {
+      const transaction = IDBDatabase.prototype.transaction;
+      IDBDatabase.prototype.transaction = function (this: IDBDatabase, ...args) {
+        if ([args[0]].flat().includes('captures')) throw new Error('Library refresh opened full capture records');
+        return transaction.apply(this, args);
+      };
       const c = new BroadcastChannel('pagescroll-capture-events');
       c.postMessage('saved');
       c.close();

@@ -3,12 +3,44 @@ import type { CaptureEdits, CaptureRecord, CaptureSummary, Redaction, RedactionC
 export const DB_NAME = 'pagescroll-local-v1';
 const CAPTURES = 'captures';
 const CHECKPOINTS = 'capture-checkpoints';
+const SUMMARIES = 'capture-summaries';
+
+function summarizeCapture(record: CaptureRecord): CaptureSummary {
+  const frames = record.frames || [];
+  return {
+    id: record.id,
+    title: record.title || 'Untitled capture',
+    url: record.url || '',
+    created: record.created,
+    width: record.width,
+    height: record.height,
+    kind: record.kind,
+    warning: record.warning,
+    screenCount: frames.length,
+    bytes: frames.reduce((total, frame) => total + (frame.blob?.size || 0), 0),
+    preview: frames[0]?.blob || null,
+  };
+}
+
 function openDB(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB_NAME, 2);
+    const req = indexedDB.open(DB_NAME, 3);
     req.onupgradeneeded = () => {
-      if (!req.result.objectStoreNames.contains(CAPTURES)) req.result.createObjectStore(CAPTURES, { keyPath: 'id' });
-      req.result.createObjectStore(CHECKPOINTS, { keyPath: 'id' });
+      const db = req.result;
+      if (!db.objectStoreNames.contains(CHECKPOINTS)) db.createObjectStore(CHECKPOINTS, { keyPath: 'id' });
+      const summaries = db.createObjectStore(SUMMARIES, { keyPath: 'id' });
+      if (!db.objectStoreNames.contains(CAPTURES)) {
+        db.createObjectStore(CAPTURES, { keyPath: 'id' });
+        return;
+      }
+      // Backfill once in the same upgrade transaction as the schema change.
+      const captures = req.transaction!.objectStore(CAPTURES).openCursor();
+      captures.onsuccess = () => {
+        const cursor = captures.result;
+        if (!cursor) return;
+        summaries.add(summarizeCapture(cursor.value as CaptureRecord));
+        cursor.continue();
+      };
     };
     req.onsuccess = () => {
       const db = req.result;
@@ -27,9 +59,15 @@ async function dbRequest<T>(
   try {
     return await new Promise((resolve, reject) => {
       const tx = db.transaction(stores, mode);
-      const req = operation(tx.objectStore(stores[0]), tx);
+      let req: IDBRequest<T>;
       tx.oncomplete = () => resolve(req.result);
-      tx.onabort = tx.onerror = () => reject(tx.error || req?.error || new Error('Storage failed'));
+      tx.onabort = () => reject(tx.error || new Error('Storage failed'));
+      try {
+        req = operation(tx.objectStore(stores[0]), tx);
+      } catch (error) {
+        reject(error);
+        tx.abort();
+      }
     });
   } finally {
     db.close();
@@ -42,9 +80,10 @@ export const saveCapture = (record: CaptureRecord) =>
     'readwrite',
     (store, tx) => {
       tx.objectStore(CHECKPOINTS).delete(record.id);
+      tx.objectStore(SUMMARIES).put(summarizeCapture(record));
       return store.put(record);
     },
-    [CAPTURES, CHECKPOINTS],
+    [CAPTURES, CHECKPOINTS, SUMMARIES],
   );
 export const saveCaptureCheckpoint = (record: CaptureRecord) =>
   dbRequest('readwrite', store => store.put(record), [CHECKPOINTS]);
@@ -57,18 +96,23 @@ export async function recoverCaptureCheckpoints() {
     (store, tx) => {
       const request = store.openCursor();
       const captures = tx.objectStore(CAPTURES);
+      const summaries = tx.objectStore(SUMMARIES);
       request.onsuccess = () => {
         const cursor = request.result;
         if (!cursor) return;
-        const record = cursor.value as CaptureRecord;
-        captures.put({ ...record, warning: 'Recovered a partial capture after an interruption.' });
+        const record: CaptureRecord = {
+          ...(cursor.value as CaptureRecord),
+          warning: 'Recovered a partial capture after an interruption.',
+        };
+        captures.put(record);
+        summaries.put(summarizeCapture(record));
         cursor.delete();
         cursor.continue();
         count++;
       };
       return request;
     },
-    [CHECKPOINTS, CAPTURES],
+    [CHECKPOINTS, CAPTURES, SUMMARIES],
   );
   return count;
 }
@@ -94,7 +138,7 @@ export async function saveCaptureEdits(
   });
   return redactions;
 }
-export const deleteCapture = (id: string) => dbRequest('readwrite', s => s.delete(id));
+export const deleteCapture = (id: string) => deleteCaptures([id]);
 export const snapshotCaptures = () => dbRequest<CaptureRecord[]>('readonly', store => store.getAll());
 
 /** Add a validated backup in one transaction. A checkpoint can later be promoted to the library. */
@@ -105,6 +149,7 @@ export async function restoreCaptures(records: readonly CaptureRecord[]): Promis
     'readwrite',
     (store, tx) => {
       const savedKeys = store.getAllKeys();
+      const summaries = tx.objectStore(SUMMARIES);
       // Requests in this transaction finish in order, so savedKeys is ready in this handler.
       const checkpointKeys = tx.objectStore(CHECKPOINTS).getAllKeys();
       checkpointKeys.onsuccess = () => {
@@ -117,52 +162,20 @@ export async function restoreCaptures(records: readonly CaptureRecord[]): Promis
             while (used.has(id) || reserved.has(id));
             renamed++;
           }
-          store.add({ ...record, id });
+          const restored = { ...record, id };
+          store.add(restored);
+          summaries.add(summarizeCapture(restored));
           used.add(id);
         }
       };
       return checkpointKeys;
     },
-    [CAPTURES, CHECKPOINTS],
+    [CAPTURES, CHECKPOINTS, SUMMARIES],
   );
   return renamed;
 }
 
-// Read only metadata and a reference to the first frame. No image decoding here.
-export async function listCaptures(): Promise<CaptureSummary[]> {
-  const db = await openDB();
-  try {
-    return await new Promise((resolve, reject) => {
-      const items: CaptureSummary[] = [],
-        tx = db.transaction(CAPTURES, 'readonly'),
-        req = tx.objectStore(CAPTURES).openCursor();
-      req.onsuccess = () => {
-        const c = req.result;
-        if (!c) return;
-        const r = c.value as CaptureRecord,
-          frames = r.frames || [];
-        items.push({
-          id: r.id,
-          title: r.title || 'Untitled capture',
-          url: r.url || '',
-          created: r.created,
-          width: r.width,
-          height: r.height,
-          kind: r.kind,
-          warning: r.warning,
-          screenCount: frames.length,
-          bytes: frames.reduce((n, f) => n + (f.blob?.size || 0), 0),
-          preview: frames[0]?.blob || null,
-        });
-        c.continue();
-      };
-      tx.oncomplete = () => resolve(items);
-      tx.onabort = tx.onerror = () => reject(tx.error || req.error || new Error('Could not read library'));
-    });
-  } finally {
-    db.close();
-  }
-}
+export const listCaptures = () => dbRequest<CaptureSummary[]>('readonly', store => store.getAll(), [SUMMARIES]);
 /** Delete exactly these captures in one transaction. Callers pass the ids the
  * person confirmed, so a capture saved while a dialog was open is never removed. */
 export async function deleteCaptures(ids: readonly string[]): Promise<void> {
@@ -170,11 +183,20 @@ export async function deleteCaptures(ids: readonly string[]): Promise<void> {
   const db = await openDB();
   try {
     await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(CAPTURES, 'readwrite');
-      const store = tx.objectStore(CAPTURES);
-      for (const id of ids) store.delete(id);
+      const tx = db.transaction([CAPTURES, SUMMARIES], 'readwrite');
+      const captures = tx.objectStore(CAPTURES);
+      const summaries = tx.objectStore(SUMMARIES);
       tx.oncomplete = () => resolve();
-      tx.onabort = tx.onerror = () => reject(tx.error || new Error('Storage failed'));
+      tx.onabort = () => reject(tx.error || new Error('Storage failed'));
+      try {
+        for (const id of ids) {
+          captures.delete(id);
+          summaries.delete(id);
+        }
+      } catch (error) {
+        reject(error);
+        tx.abort();
+      }
     });
   } finally {
     db.close();
