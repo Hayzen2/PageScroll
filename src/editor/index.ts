@@ -274,8 +274,18 @@ async function init() {
     $('warning').hidden = false;
   }
   let partialPages;
-  ({ tiles, W, H, docRects, partialPages } = await buildPreview(record, $('tiles'), (done, total) =>
-    status(`Preparing preview · ${done} of ${total} ${total === 1 ? 'screen' : 'screens'}`),
+  const failedScreens = new Set<number>();
+  ({ tiles, W, H, docRects, partialPages } = await buildPreview(
+    record,
+    $('tiles'),
+    (done, total) => status(`Preparing preview · ${done} of ${total} ${total === 1 ? 'screen' : 'screens'}`),
+    screen => {
+      failedScreens.add(screen);
+      const screens = [...failedScreens].sort((a, b) => a - b).join(', ');
+      $('previewError').textContent =
+        `${failedScreens.size === 1 ? 'Screen' : 'Screens'} ${screens} could not be displayed.`;
+      $('previewError').hidden = false;
+    },
   ));
   if (docRects.length) {
     pageSource = partialPages ? 'Partial' : 'Detected';

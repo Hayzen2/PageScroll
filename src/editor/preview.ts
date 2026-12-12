@@ -23,9 +23,12 @@ async function imageDimensions(blob: Blob) {
   }
 }
 
+type PreviewTile = { image: HTMLImageElement; blob: Blob; screen: number };
+
 function watchPreviewTiles(
   container: HTMLElement,
-  previews: Map<HTMLElement, { image: HTMLImageElement; blob: Blob }>,
+  previews: Map<HTMLElement, PreviewTile>,
+  onImageError: (screen: number) => void,
 ) {
   function unload(image: HTMLImageElement) {
     const url = image.getAttribute('src');
@@ -39,13 +42,23 @@ function watchPreviewTiles(
         const preview = previews.get(entry.target as HTMLElement);
         if (!preview) continue;
         if (entry.isIntersecting) {
-          if (!preview.image.hasAttribute('src')) preview.image.src = URL.createObjectURL(preview.blob);
+          if (!preview.image.hidden && !preview.image.hasAttribute('src'))
+            preview.image.src = URL.createObjectURL(preview.blob);
         } else unload(preview.image);
       }
     },
     { root: container.closest('#workspace'), rootMargin: '400px 0px' },
   );
-  for (const item of previews.keys()) observer.observe(item);
+  for (const [item, { image, screen }] of previews) {
+    image.addEventListener('error', () => {
+      if (!image.hasAttribute('src')) return;
+      unload(image);
+      image.hidden = true;
+      item.classList.add('bg-danger-soft');
+      onImageError(screen);
+    });
+    observer.observe(item);
+  }
   window.addEventListener('pagehide', event => {
     if (event.persisted) return;
     observer.disconnect();
@@ -57,6 +70,7 @@ export async function buildPreview(
   record: CaptureRecord,
   container: HTMLElement,
   onProgress: (done: number, total: number) => void = () => {},
+  onImageError: (screen: number) => void = () => {},
 ) {
   let scaleX = 0,
     scaleY = 0,
@@ -64,7 +78,7 @@ export async function buildPreview(
     W = 0,
     H = 0;
   const tiles: Tile[] = [];
-  const previews = new Map<HTMLElement, { image: HTMLImageElement; blob: Blob }>();
+  const previews = new Map<HTMLElement, PreviewTile>();
   const fragment = document.createDocumentFragment();
   // Convert frame coordinates to a single native-pixel coordinate system. Preview and exports use the same tile boundaries.
   for (const [index, frame] of record.frames.entries()) {
@@ -102,12 +116,12 @@ export async function buildPreview(
       image.style.height = (100 * height) / sh + '%';
       wrapper.append(image);
       fragment.append(wrapper);
-      previews.set(wrapper, { image, blob: frame.blob });
+      previews.set(wrapper, { image, blob: frame.blob, screen: index + 1 });
     }
   }
   if (!tiles.length) throw new Error('No usable screenshot tiles.');
   container.append(fragment);
-  watchPreviewTiles(container, previews);
+  watchPreviewTiles(container, previews, onImageError);
   const recovered = recoverDocumentPages(record);
   const docRects = recovered.pages
     .map(p => {

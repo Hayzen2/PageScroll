@@ -14,6 +14,7 @@ interface Elements {
   messageText: HTMLParagraphElement;
   retry: HTMLButtonElement;
   preview: HTMLDivElement;
+  previewError: HTMLOutputElement;
   tiles: HTMLDivElement;
   redactionBoxes: HTMLDivElement;
   redactionPanel: HTMLDetailsElement;
