@@ -220,6 +220,7 @@ async function capture(
       lastFrameRevision = viewportRevision;
     let checkpointAt = 0;
     let checkpointFrames = 0;
+    let attemptedCheckpointFrames = 0;
     const sameRect = (a: Measurement, b: Measurement) =>
       (['w', 'h', 'left', 'top', 'innerW', 'innerH'] as const).every(k => a[k] === b[k]);
     const viewportHeightChanged = (before: Measurement, after: Measurement) =>
@@ -277,20 +278,24 @@ async function capture(
         const now = performance.now();
         if (
           !visible &&
-          (!checkpointFrames ||
-            frames.length - checkpointFrames >= CHECKPOINT_FRAME_INTERVAL ||
+          (!attemptedCheckpointFrames ||
+            frames.length - attemptedCheckpointFrames >= CHECKPOINT_FRAME_INTERVAL ||
             now - checkpointAt >= CHECKPOINT_INTERVAL_MS)
         ) {
-          checkpointFrames = frames.length;
+          attemptedCheckpointFrames = frames.length;
           checkpointAt = now;
           try {
-            await saveCaptureCheckpoint({
-              ...identity,
-              width: base.w,
-              height: Math.min(covered, m.total),
-              frames,
-              kind: base.kind,
-            });
+            await saveCaptureCheckpoint(
+              {
+                ...identity,
+                width: base.w,
+                height: Math.min(covered, m.total),
+                frames: frames.slice(checkpointFrames),
+                kind: base.kind,
+              },
+              checkpointFrames,
+            );
+            checkpointFrames = frames.length;
           } catch {
             // A failed checkpoint leaves the previous one intact. Try again at the next interval.
           }

@@ -43,24 +43,31 @@ test('recovers a checkpoint once and keeps the existing library', async ({ page,
   const counts = await page.evaluate(async () => {
     const storage = (await import(new URL('/shared/storage.js', location.href).href)) as typeof Storage;
     const source = (await storage.getCapture('a'))!;
-    await storage.saveCaptureCheckpoint({
+    const checkpoint = {
       ...source,
       id: 'checkpoint',
       title: 'Recovered screenshot',
-      height: source.frames[0].h,
-      frames: source.frames.slice(0, 1),
-    });
+    };
+    await storage.saveCaptureCheckpoint(
+      { ...checkpoint, height: source.frames[0].h, frames: source.frames.slice(0, 1) },
+      0,
+    );
+    await storage.saveCaptureCheckpoint(
+      { ...checkpoint, height: source.frames[1].y + source.frames[1].h, frames: source.frames.slice(1, 2) },
+      1,
+    );
     const before = (await storage.listCaptures()).length;
     const first = await storage.recoverCaptureCheckpoints();
     const second = await storage.recoverCaptureCheckpoints();
-    return [before, first, second];
+    const recovered = (await storage.getCapture(checkpoint.id))!;
+    return { counts: [before, first, second], offsets: recovered.frames.map(frame => frame.y) };
   });
-  expect(counts).toEqual([1, 1, 0]);
+  expect(counts).toEqual({ counts: [1, 1, 0], offsets: [0, 600] });
   await page.goto('library.html');
   await expect(cards(page)).toHaveCount(2);
   await page.getByRole('link', { name: 'Recovered screenshot' }).click();
   await expect(page.locator('#warningText')).toContainText('Recovered');
-  await expect(page.locator('#dimensions')).toContainText('1 screen');
+  await expect(page.locator('#dimensions')).toContainText('2 screens');
 });
 
 test.describe('slow storage', () => {

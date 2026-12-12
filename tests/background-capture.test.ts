@@ -33,7 +33,8 @@ for (const scenario of scenarios)
       restored = false,
       navigated = false;
     let saved: CaptureRecord | undefined;
-    const checkpoints = new Map<string, CaptureRecord>();
+    const checkpoints = new Map<string, Omit<CaptureRecord, 'frames'>>();
+    const pendingFrames = new Map<string, number[]>();
     let checkpointFrames = 0;
     const screenshots: number[] = [],
       badges: string[] = [],
@@ -84,6 +85,10 @@ for (const scenario of scenarios)
     }
     const commands: PageCommand[] = [];
     const turn = (fn: () => void) => queueMicrotask(fn);
+    Object.defineProperty(globalThis, 'IDBKeyRange', {
+      configurable: true,
+      value: { bound: (lower: [string, number]) => ({ lower }) },
+    });
     Object.defineProperty(globalThis, 'indexedDB', {
       configurable: true,
       value: {
@@ -94,14 +99,20 @@ for (const scenario of scenarios)
                 const tx = {
                   oncomplete: () => {},
                   objectStore: (store: string) => ({
-                    put(record: CaptureRecord) {
+                    put(record: CaptureRecord, key?: [string, number]) {
                       if (store === 'capture-checkpoints') checkpoints.set(record.id, structuredClone(record));
-                      else if (store === 'captures') saved = record;
+                      else if (store === 'checkpoint-frames' && key) {
+                        const [id, index] = key;
+                        const frames = pendingFrames.get(id) ?? [];
+                        frames.push(index);
+                        pendingFrames.set(id, frames);
+                      } else if (store === 'captures') saved = record;
                       turn(() => tx.oncomplete());
                       return { result: record.id };
                     },
-                    delete(id: string) {
-                      if (store === 'capture-checkpoints') checkpoints.delete(id);
+                    delete(key: string | { lower: [string, number] }) {
+                      if (store === 'capture-checkpoints' && typeof key === 'string') checkpoints.delete(key);
+                      if (store === 'checkpoint-frames' && typeof key !== 'string') pendingFrames.delete(key.lower[0]);
                     },
                     openCursor() {
                       const request = { result: null, onsuccess: () => {} };
@@ -239,7 +250,7 @@ for (const scenario of scenarios)
               }
             });
           if (scenario === 'normal' && screenshots.length === 2) {
-            checkpointFrames = [...checkpoints.values()][0]?.frames.length ?? 0;
+            checkpointFrames = [...pendingFrames.values()][0]?.length ?? 0;
             for (const listener of updates) listener(sourceId, { status: 'loading' });
           }
           if (screenshots.length === 1) {
@@ -341,6 +352,7 @@ for (const scenario of scenarios)
           assert.deepEqual(framesBeforeShortWait, [1], 'only the frame after the tab switch needs a renderer wait');
           assert.equal(checkpointFrames, 1, 'the first frame was committed before the second screenshot');
           assert.equal(checkpoints.size, 0, 'the final record replaced the checkpoint');
+          assert.equal(pendingFrames.size, 0, 'the final record cleared the pending frames');
         }
       } else if (scenario === 'viewport-height-change') {
         assert.equal(saved?.height, 1400);
@@ -389,5 +401,6 @@ for (const scenario of scenarios)
       releaseScreenshot?.();
       Reflect.deleteProperty(globalThis, 'chrome');
       Reflect.deleteProperty(globalThis, 'indexedDB');
+      Reflect.deleteProperty(globalThis, 'IDBKeyRange');
     }
   });

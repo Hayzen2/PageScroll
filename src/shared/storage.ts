@@ -3,7 +3,11 @@ import type { CaptureEdits, CaptureRecord, CaptureSummary, Redaction, RedactionC
 export const DB_NAME = 'pagescroll-local-v1';
 const CAPTURES = 'captures';
 const CHECKPOINTS = 'capture-checkpoints';
+const CHECKPOINT_FRAMES = 'checkpoint-frames';
 const SUMMARIES = 'capture-summaries';
+
+type CheckpointMetadata = Omit<CaptureRecord, 'frames'>;
+const checkpointFrameKeys = (id: string) => IDBKeyRange.bound([id, 0], [id, Number.MAX_SAFE_INTEGER]);
 
 function summarizeCapture(record: CaptureRecord): CaptureSummary {
   const frames = record.frames || [];
@@ -24,10 +28,12 @@ function summarizeCapture(record: CaptureRecord): CaptureSummary {
 
 function openDB(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB_NAME, 3);
+    const req = indexedDB.open(DB_NAME, 4);
     req.onupgradeneeded = () => {
       const db = req.result;
       if (!db.objectStoreNames.contains(CHECKPOINTS)) db.createObjectStore(CHECKPOINTS, { keyPath: 'id' });
+      db.createObjectStore(CHECKPOINT_FRAMES);
+      if (db.objectStoreNames.contains(SUMMARIES)) return;
       const summaries = db.createObjectStore(SUMMARIES, { keyPath: 'id' });
       if (!db.objectStoreNames.contains(CAPTURES)) {
         db.createObjectStore(CAPTURES, { keyPath: 'id' });
@@ -80,13 +86,22 @@ export const saveCapture = (record: CaptureRecord) =>
     'readwrite',
     (store, tx) => {
       tx.objectStore(CHECKPOINTS).delete(record.id);
+      tx.objectStore(CHECKPOINT_FRAMES).delete(checkpointFrameKeys(record.id));
       tx.objectStore(SUMMARIES).put(summarizeCapture(record));
       return store.put(record);
     },
-    [CAPTURES, CHECKPOINTS, SUMMARIES],
+    [CAPTURES, CHECKPOINTS, CHECKPOINT_FRAMES, SUMMARIES],
   );
-export const saveCaptureCheckpoint = (record: CaptureRecord) =>
-  dbRequest('readwrite', store => store.put(record), [CHECKPOINTS]);
+export const saveCaptureCheckpoint = ({ frames, ...metadata }: CaptureRecord, start: number) =>
+  dbRequest(
+    'readwrite',
+    (store, tx) => {
+      const pending = tx.objectStore(CHECKPOINT_FRAMES);
+      frames.forEach((frame, index) => pending.put(frame, [metadata.id, start + index]));
+      return store.put(metadata);
+    },
+    [CHECKPOINTS, CHECKPOINT_FRAMES],
+  );
 
 /** Only the background worker's startup path may promote abandoned checkpoints. */
 export async function recoverCaptureCheckpoints() {
@@ -97,22 +112,35 @@ export async function recoverCaptureCheckpoints() {
       const request = store.openCursor();
       const captures = tx.objectStore(CAPTURES);
       const summaries = tx.objectStore(SUMMARIES);
+      const pending = tx.objectStore(CHECKPOINT_FRAMES);
       request.onsuccess = () => {
         const cursor = request.result;
         if (!cursor) return;
-        const record: CaptureRecord = {
-          ...(cursor.value as CaptureRecord),
-          warning: 'Recovered a partial capture after an interruption.',
+        const metadata = cursor.value as CheckpointMetadata | CaptureRecord;
+        const keys = checkpointFrameKeys(metadata.id);
+        const promote = (frames: CaptureRecord['frames']) => {
+          const record: CaptureRecord = {
+            ...metadata,
+            frames,
+            warning: 'Recovered a partial capture after an interruption.',
+          };
+          captures.put(record);
+          summaries.put(summarizeCapture(record));
+          pending.delete(keys);
+          cursor.delete();
+          cursor.continue();
+          count++;
         };
-        captures.put(record);
-        summaries.put(summarizeCapture(record));
-        cursor.delete();
-        cursor.continue();
-        count++;
+        if ('frames' in metadata) {
+          promote(metadata.frames);
+        } else {
+          const frames = pending.getAll(keys);
+          frames.onsuccess = () => promote(frames.result as CaptureRecord['frames']);
+        }
       };
       return request;
     },
-    [CHECKPOINTS, CAPTURES, SUMMARIES],
+    [CHECKPOINTS, CHECKPOINT_FRAMES, CAPTURES, SUMMARIES],
   );
   return count;
 }
