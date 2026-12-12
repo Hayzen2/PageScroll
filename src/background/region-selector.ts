@@ -66,15 +66,23 @@ export function regionSelector(
     'color-scheme': 'light',
   };
   for (const [property, value] of Object.entries(style)) dialog.style.setProperty(property, value, 'important');
+  const toolbar = document.createElement('div');
+  toolbar.style.cssText =
+    'position:absolute; z-index:1; top:12px; left:50%; transform:translateX(-50%); width:max-content; max-width:calc(100% - 24px); display:flex; flex-wrap:wrap; align-items:center; justify-content:center; gap:8px; padding:8px 12px; box-sizing:border-box; background:#252e40; color:white; border-radius:6px; font:600 14px/1.4 system-ui,sans-serif; text-align:center; pointer-events:none;';
   const instructions = document.createElement('p');
   instructions.id = 'pagescroll-region-instructions';
   instructions.textContent = 'Drag to select a region. Press Esc to cancel.';
-  instructions.style.cssText =
-    'position:absolute; z-index:1; top:12px; left:50%; transform:translateX(-50%); max-width:calc(100% - 24px); margin:0; padding:8px 12px; box-sizing:border-box; background:#252e40; color:white; border-radius:6px; font:600 14px/1.4 system-ui,sans-serif; text-align:center; pointer-events:none;';
+  instructions.style.margin = '0';
+  const cancelButton = document.createElement('button');
+  cancelButton.type = 'button';
+  cancelButton.textContent = 'Cancel selection';
+  cancelButton.style.cssText =
+    'pointer-events:auto; cursor:pointer; border:1px solid #c4ccd8; border-radius:4px; padding:4px 8px; background:white; color:#252e40; font:inherit;';
+  toolbar.append(instructions, cancelButton);
   const box = document.createElement('div');
   box.style.cssText =
     'position:absolute; top:50%; left:50%; width:0; height:0; box-shadow:0 0 0 200vmax rgb(0 0 0 / 42%); pointer-events:none;';
-  dialog.append(box, instructions);
+  dialog.append(box, toolbar);
   shadow.append(dialog);
   document.documentElement.append(host);
 
@@ -124,7 +132,7 @@ export function regionSelector(
     dialog.addEventListener(
       'pointerdown',
       e => {
-        if (e.button !== 0 || !e.isPrimary || start || completing) return;
+        if (e.target === cancelButton || e.button !== 0 || !e.isPrimary || start || completing) return;
         e.preventDefault();
         e.stopPropagation();
         start = { ...point(e), pointerId: e.pointerId };
@@ -170,13 +178,21 @@ export function regionSelector(
       e.preventDefault();
       e.stopPropagation();
     };
+    cancelButton.addEventListener(
+      'click',
+      event => {
+        consume(event);
+        cancel();
+      },
+      { signal },
+    );
     for (const type of ['click', 'contextmenu', 'wheel'])
       dialog.addEventListener(type, consume, { signal, passive: false });
     dialog.addEventListener(
       'keydown',
       e => {
         if (e.key === 'Escape') cancel();
-        else if (e.key === 'Tab') return;
+        else if (e.key === 'Tab' || (e.target === cancelButton && (e.key === 'Enter' || e.key === ' '))) return;
         consume(e);
       },
       { signal },

@@ -98,6 +98,26 @@ test('region capture stores just the selected source pixels at device resolution
     await expect.poll(status).toMatchObject({ ok: true, running: false });
     expect(await stored()).toEqual({ images: [], captures: 0, checkpoints: 0 });
 
+    await source.evaluate(() => {
+      window.addEventListener(
+        'keydown',
+        event => {
+          if (event.key !== 'Escape') return;
+          event.preventDefault();
+          event.stopImmediatePropagation();
+        },
+        { capture: true },
+      );
+    });
+    expect(await start()).toMatchObject({ ok: true, running: true });
+    await expect(selector).toBeVisible();
+    await source.keyboard.press('Escape');
+    await expect(selector).toBeVisible();
+    await selector.getByRole('button', { name: 'Cancel selection' }).click();
+    await expect(selector).toHaveCount(0);
+    await expect.poll(status).toMatchObject({ ok: true, running: false });
+    expect(await stored()).toEqual({ images: [], captures: 0, checkpoints: 0 });
+
     expect(await start()).toMatchObject({ ok: true, running: true });
     await expect(selector).toBeVisible();
     await source.mouse.move(160, 150);
