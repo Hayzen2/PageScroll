@@ -1,6 +1,28 @@
 import type { Rect, Tile } from '../types/capture.js';
 import { maxCanvasHeight } from '../shared/canvas-limits.js';
 
+/** Adjacent export pages often share the preceding page's final screenshot. */
+export class ExportBitmapCache {
+  private last?: { blob: Blob; bitmap: ImageBitmap };
+
+  async decode(blob: Blob): Promise<ImageBitmap> {
+    if (this.last?.blob === blob) return this.last.bitmap;
+    this.close();
+    const bitmap = await createImageBitmap(blob);
+    if (bitmap.width * bitmap.height * 4 <= 32 * 1024 * 1024) this.last = { blob, bitmap };
+    return bitmap;
+  }
+
+  release(bitmap: ImageBitmap) {
+    if (this.last?.bitmap !== bitmap) bitmap.close();
+  }
+
+  close() {
+    this.last?.bitmap.close();
+    this.last = undefined;
+  }
+}
+
 function maskSource(
   bitmap: ImageBitmap,
   tile: Tile,
@@ -38,7 +60,11 @@ export async function raster(
   w: number,
   h: number,
   scale = 1,
-  { readback = false, redactions = [] }: { readback?: boolean; redactions?: readonly Rect[] } = {},
+  {
+    readback = false,
+    redactions = [],
+    bitmaps,
+  }: { readback?: boolean; redactions?: readonly Rect[]; bitmaps?: ExportBitmapCache } = {},
 ) {
   const width = Math.max(1, Math.round(w * scale)),
     height = Math.max(1, Math.round(h * scale));
@@ -55,7 +81,7 @@ export async function raster(
     const a = Math.max(y, t.start),
       b = Math.min(y + h, t.end);
     if (b <= a) continue;
-    const bmp = await createImageBitmap(t.blob);
+    const bmp = await (bitmaps?.decode(t.blob) ?? createImageBitmap(t.blob));
     let masked: OffscreenCanvas | undefined;
     try {
       const ratioX = t.sw / W,
@@ -74,7 +100,8 @@ export async function raster(
       );
     } finally {
       if (masked) masked.width = masked.height = 1;
-      bmp.close();
+      if (bitmaps) bitmaps.release(bmp);
+      else bmp.close();
     }
   }
   const dx = c.width / w;

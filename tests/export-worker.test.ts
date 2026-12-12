@@ -50,7 +50,12 @@ class TestCanvas {
   }
 }
 globalThis.OffscreenCanvas = TestCanvas as unknown as typeof OffscreenCanvas;
-globalThis.createImageBitmap = async () => ({ close() {} }) as ImageBitmap;
+let decodes = 0,
+  closes = 0;
+globalThis.createImageBitmap = async () => {
+  decodes++;
+  return { width: 100, height: 280, close: () => closes++ } as unknown as ImageBitmap;
+};
 const tiles = [{ start: 0, end: 280, sx: 0, sy: 0, sw: 100, sh: 280, blob: new Blob() }];
 
 test('lossless repeated readback uses first-context hint and preserves RGB bytes', async () => {
@@ -97,13 +102,18 @@ test('worker returns exact PDF lengths for every quality and a PNG blob', async 
     return [...messages];
   };
   for (const quality of ['lossless', '0.98', '0.82', '0.65'] as const) {
+    const before = decodes;
     const sizes = await send({ type: 'sizes', tiles, W: 100, plan, quality });
+    assert.equal(decodes - before, 1, 'both pages share one decode');
+    assert.equal(closes, decodes, 'the estimate releases its cached bitmap');
     assert.equal(sizes.filter(m => m.type === 'progress').length, 2);
     const measured = sizes.filter(m => m.type === 'size');
     assert.equal(measured.length, 1);
     const [item] = measured;
     assert.equal(item.quality, quality);
     const file = (await send({ type: 'pdf', tiles, W: 100, plan, quality })).find(m => m.type === 'file');
+    assert.equal(decodes - before, 2, 'exports start with an empty cache and decode once');
+    assert.equal(closes, decodes, 'the export releases its cached bitmap');
     assert.ok(file);
     assert.equal(file.blob.size, item.bytes);
     assert.ok(item.file);
